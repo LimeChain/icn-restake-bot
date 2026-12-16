@@ -176,6 +176,13 @@ async function supportsBatch(eth) {
   }
 }
 
+// Right before each send: the wallet may have been switched to another network since connecting.
+async function requireBase(eth, name) {
+  if ((await eth.request({ method: "eth_chainId" })) !== BASE_CHAIN_HEX) {
+    throw new Error(`${name} is no longer on Base. Switch it back to Base and press the button again.`);
+  }
+}
+
 async function approve() {
   if (!chosen) return;
   const eth = chosen.provider, name = chosen.name;
@@ -185,6 +192,7 @@ async function approve() {
   const hashes = [];
   try {
     if (await supportsBatch(eth)) {
+      await requireBase(eth, name);
       setStatus(`Approve the batch in ${name}…`);
       const sent = await eth.request({
         method: "wallet_sendCalls",
@@ -205,7 +213,8 @@ async function approve() {
       // One transaction per step; each waits for the previous, since later steps depend on it.
       for (let i = 0; i < calls.length; i++) {
         setStatus(`Approve step ${i + 1} of ${calls.length} in ${name}…`);
-        const hash = await eth.request({ method: "eth_sendTransaction", params: [{ from: account, ...calls[i] }] });
+        await requireBase(eth, name);
+        const hash = await eth.request({ method: "eth_sendTransaction", params: [{ from: account, ...calls[i], chainId: BASE_CHAIN_HEX }] });
         hashes.push(hash);
         setStatus(`Step ${i + 1} sent. Waiting for Base to confirm…`);
         const receipt = await waitForReceipt(eth, hash);

@@ -11,17 +11,20 @@ import { Store } from "../src/store.ts";
 
 const ADDR = "0x1111111111111111111111111111111111111111";
 const ID = "0123456789abcdef0123456789abcdef";
+/** When the fake receipts' block was mined; requests in these tests are made at 0. */
+let blockTime = 500n;
 const HASH = `0x${"ab".repeat(32)}`;
 const call = { to: "0x9131f272d9eAA4BeC30eb4254C78B50Df7bc8791", data: "0x49478ccd", label: "Claim" };
 
 let server: Server | undefined;
-afterEach(() => server?.close());
+afterEach(() => { server?.close(); blockTime = 500n; });
 
 function fakeClient(simOk = true, receiptFrom = ADDR): IcnClient {
   return {
     getBlockNumber: async () => 100n,
     simulateBlocks: async () => [{ calls: [{ status: simOk ? "success" : "failure", data: "0x", gasUsed: 1n }] }],
-    waitForTransactionReceipt: async () => ({ from: receiptFrom, status: "success" }),
+    waitForTransactionReceipt: async () => ({ from: receiptFrom, status: "success", blockNumber: 99n }),
+    getBlock: async () => ({ timestamp: blockTime }),
   } as unknown as IcnClient;
 }
 
@@ -109,6 +112,33 @@ describe("sign server", () => {
     await req(port, "POST", `/api/requests/${ID}/sent`, { origin: `http://127.0.0.1:${port}`, "content-type": "application/json" }, JSON.stringify({ txHashes: [HASH] }));
     await vi.waitFor(() => expect(onFinished).toHaveBeenCalledOnce());
     expect(onFinished.mock.calls[0]![1]).toMatchObject({ ok: false });
+  });
+
+  it("warns instead of crashing when the port is taken", async () => {
+    const { port } = await setup();
+    const onListenError = vi.fn();
+    const second = startSignServer({ store: new Store(":memory:"), client: fakeClient(), port, onFinished: async () => {}, onListenError });
+    await vi.waitFor(() => expect(onListenError).toHaveBeenCalledWith(expect.stringMatching(/already used by another program/)));
+    second.close();
+  });
+
+  it("refuses a transaction older than the request, reported twice, or reported for another request", async () => {
+    const { port, store, onFinished } = await setup();
+    const post = (id: string, txHashes: string[]) => req(port, "POST", `/api/requests/${id}/sent`, { origin: `http://127.0.0.1:${port}`, "content-type": "application/json" }, JSON.stringify({ txHashes }));
+    const other = "c".repeat(32);
+    const newer = "d".repeat(32);
+    store.createSignRequest({ id: other, chatId: 1, address: ADDR, summary: "Restake 1 ICNT", calls: [call], createdAt: 0, expiresAt: 2000 });
+    store.createSignRequest({ id: newer, chatId: 1, address: ADDR, summary: "Restake 1 ICNT", calls: [call], createdAt: 900, expiresAt: 2000 });
+    const HASH2 = `0x${"2".repeat(64)}`;
+    expect((await post(ID, [HASH, HASH])).status).toBe(202);
+    await vi.waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
+    expect(onFinished.mock.calls[0]![1]).toMatchObject({ ok: false, problem: expect.stringMatching(/reported twice/) });
+    expect((await post(other, [HASH])).status).toBe(202);
+    await vi.waitFor(() => expect(onFinished).toHaveBeenCalledTimes(2));
+    expect(onFinished.mock.calls[1]![1]).toMatchObject({ ok: false, problem: expect.stringMatching(/another request/) });
+    expect((await post(newer, [HASH2])).status).toBe(202); // mined at 500, request made at 900
+    await vi.waitFor(() => expect(onFinished).toHaveBeenCalledTimes(3));
+    expect(onFinished.mock.calls[2]![1]).toMatchObject({ ok: false, problem: expect.stringMatching(/older than this request/) });
   });
 });
 

@@ -231,8 +231,24 @@ describe("AutoService", () => {
       sendTransaction: vi.fn(async (): Promise<Hex> => "0x"),
       ...extra,
     });
-    return { auto, notify };
+    return { auto, notify, restake };
   }
+
+  it("runs Auto mode one at a time, so /auto now can't overlap a scheduled run", async () => {
+    const { store } = await storeWithGrant();
+    const { auto, restake } = service(store, fakeClient());
+    let active = 0, most = 0;
+    vi.mocked(restake.read).mockImplementation((async () => {
+      active++; most = Math.max(most, active);
+      await new Promise((r) => setTimeout(r, 20));
+      active--;
+      throw new Error("read failed"); // a failed run must still let the next one go
+    }) as never);
+    const results = await Promise.allSettled([auto.run(1, owner.address), auto.run(1, owner.address, { ignoreMin: true }), auto.run(1, owner.address)]);
+    expect(results.map((r) => r.status)).toEqual(["rejected", "rejected", "rejected"]);
+    expect(restake.read).toHaveBeenCalledTimes(3);
+    expect(most).toBe(1);
+  });
 
   it("won't set up a wallet that isn't a MetaMask smart account", async () => {
     const { store } = await storeWithGrant("none");

@@ -37,7 +37,7 @@ Set up my own ICN Restake Bot. Clone https://github.com/LimeChain/icn-restake-bo
 Needs Node.js 22.13 or later.
 
 ```bash
-npm install
+npm ci
 cp .env.example .env
 ```
 
@@ -114,9 +114,22 @@ The helper key can't move tokens out, and can't change the nodes or the lock.
 
 Nothing can leave your wallet, but whatever is staked stays locked until its lock ends. So keep the budget small, and when you turn Auto mode off, also send the cancel step on Base.
 
+**If something else leaked:**
+
+| What leaked | What someone could do | What to do |
+|---|---|---|
+| The bot token (in `.env`) | Run their own copy of the bot: read what you send it (commands, wallet addresses) and send you messages as the bot, including fake "Review and sign" links | Send `/revoke` to @BotFather for a new token, put it in `.env`, restart the bot |
+| The RPC key (in `.env`) | Use your RPC provider's quota | Make a new key at the provider |
+| The database (`data/`) | See your wallet addresses, chat id and history. It holds no keys | Nothing to rotate; keep backups private |
+| The log (`bot.log`) | See wallet addresses and chat ids. Don't paste it in public | Nothing to rotate |
+| The helper key | See above | `/auto revoke`, send its cancel step and set the ICNT budget to 0 |
+
 **Known limits:**
 
-- A permission replaced by a newer setup stays valid on Base until it ends or you cancel it. The bot stops using it, and `/auto revoke` cancels every one still valid, but only that step on Base makes them unusable for a leaked helper key.
+- A permission replaced by a newer setup stays valid on Base until it ends or you cancel it. The bot stops using it, and `/auto revoke` cancels every one this bot knows about, but only that step on Base makes them unusable for a leaked helper key.
+- The bot only knows permissions in its own database. After a reinstall or a lost `data/` folder, `/auto revoke` may say Auto mode is off while an older permission is still valid on Base. Setting ICN staking's ICNT allowance to 0 in your wallet (Rabby's Approvals page, for example) always stops the wallet-ICNT part; reward restakes on your nodes and lock can continue until that permission ends.
+- Switching the wallet back to a standard account in MetaMask doesn't cancel a permission: if it becomes a smart account again later, the permission works again. Cancel it on Base with `/auto revoke`.
+- Commands sent while the bot isn't running are dropped when it starts. If you sent `/auto revoke` or `/pause` while the computer was off, send it again.
 - Nothing limits how often the permission can be used. The bot itself restakes only on your schedule, but a leaked helper key could restake many times in small amounts (within the rules above). A limit on calls is planned once it's tested with MetaMask's Delegation Framework.
 
 Before each run the bot checks the plan against the permission, checks that the wallet is still a MetaMask smart account, and tests the exact transaction on Base. If anything is off (permission ended, nodes changed, helper out of gas, a failed test), it sends the link for you to approve instead and says why.

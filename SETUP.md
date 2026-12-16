@@ -35,10 +35,12 @@ Node must be v22.13 or later. If either is missing or older, ask the user how th
 
 ### 2. Get the code
 
+Pick a folder that isn't synced to a cloud service: the bot keeps its Telegram token and its helper key there, and iCloud Drive, Dropbox, OneDrive or Google Drive would upload them. On a Mac with iCloud "Desktop & Documents" on, that rules out `~/Desktop` and `~/Documents`; the home folder (`~/icn-restake-bot`) is a good choice. Check with `pwd` and ask the user if you're unsure.
+
 ```bash
 git clone https://github.com/LimeChain/icn-restake-bot.git
 cd icn-restake-bot
-npm install
+npm ci
 cp .env.example .env
 chmod 600 .env
 ```
@@ -156,7 +158,7 @@ If the computer sleeps, the bot catches up when it wakes: a missed scheduled res
 
 ```bash
 git pull
-npm install
+npm ci
 npm run verify-addresses
 ```
 

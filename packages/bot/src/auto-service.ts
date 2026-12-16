@@ -116,6 +116,23 @@ export class AutoService {
    * caller sends the one-tap restake as before).
    */
   async run(chatId: number, address: string, opts: { ignoreMin?: boolean } = {}): Promise<AutoAttempt | undefined> {
+    // One run at a time: all wallets share the helper key, and an /auto now during a scheduled
+    // run would otherwise send a second transaction on the same state (and the same nonce).
+    // The later run reads Base afresh, so it finds what the first one left.
+    const before = this.running;
+    let release!: () => void;
+    this.running = new Promise<void>((r) => (release = r));
+    await before;
+    try {
+      return await this.runOnce(chatId, address, opts);
+    } finally {
+      release();
+    }
+  }
+
+  private running: Promise<void> = Promise.resolve();
+
+  private async runOnce(chatId: number, address: string, opts: { ignoreMin?: boolean }): Promise<AutoAttempt | undefined> {
     const now = this.now();
     const grant = this.d.store.activeGrant(chatId, address, now);
     if (!grant) return undefined;

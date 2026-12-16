@@ -137,6 +137,14 @@ async function main(): Promise<void> {
     describeSetup: (request) => auto.describeSetup(request),
     gasStatus: (request) => auto.gasStatus(request),
     onSignature: (request, signature) => auto.acceptSignature(request, signature),
+    onListenError: (message) => {
+      const text = [
+        `⚠️ <b>The signing page couldn't start:</b> ${escapeHtml(message)}.`,
+        `Don't open signing links from this bot until it's fixed: another program may answer at that address.`,
+        `Stop the other program, or set a different <code>SIGN_PORT</code> in <code>.env</code>, then restart the bot. Alerts keep working meanwhile.`,
+      ].join("\n");
+      for (const chatId of cfg.allowedChatIds) send(chatId, text).catch((err: unknown) => log(`couldn't warn chat ${chatId}: ${err instanceof Error ? err.message : String(err)}`));
+    },
     onFinished: async (request, outcome) => {
       const links = outcome.txHashes.map((h) => `<a href="https://basescan.org/tx/${h}">${h.slice(0, 10)}…</a>`).join(", ");
       if (outcome.ok && request.kind === "grant") {

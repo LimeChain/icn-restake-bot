@@ -185,8 +185,12 @@ async function sendBudget() {
   $("budget").disabled = true;
   try {
     account = account || (await connect(provider));
+    // Checked again right before sending: the wallet may have changed network since connecting.
+    if ((await provider.request({ method: "eth_chainId" })) !== BASE_CHAIN_HEX) {
+      throw new Error("Your wallet is no longer on Base. Switch it back to Base and press the button again.");
+    }
     setStatus("Approve the transaction in your wallet…");
-    const hash = await provider.request({ method: "eth_sendTransaction", params: [{ from: account, to: call.to, data: call.data, value: "0x0" }] });
+    const hash = await provider.request({ method: "eth_sendTransaction", params: [{ from: account, to: call.to, data: call.data, value: "0x0", chainId: BASE_CHAIN_HEX }] });
     setStatus("Sent. Waiting for Base to confirm…");
     const receipt = await waitForReceipt(provider, hash);
     await fetch(`/api/requests/${encodeURIComponent(id)}/sent`, {

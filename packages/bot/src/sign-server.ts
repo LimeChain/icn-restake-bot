@@ -39,6 +39,8 @@ export interface SignServerOptions {
   describeSetup?: (request: SignRequest) => Record<string, unknown> | undefined;
   /** Auto mode setup: the bot's gas account balance, so the page can show the last step. Read-only. */
   gasStatus?: (request: SignRequest) => Promise<{ helper: string; balance: string; enough: boolean; suggested: string } | undefined>;
+  /** The page couldn't start (for example, the port is taken). The bot keeps running without it. */
+  onListenError?: (message: string) => void;
   /** Auto mode setup: checks the wallet's signature and turns Auto mode on. */
   onSignature?: (request: SignRequest, signature: string) => Promise<{ ok: true } | { ok: false; error: string }>;
 }
@@ -102,11 +104,21 @@ export function startSignServer(opts: SignServerOptions): Server {
     const owner = getAddress(request.address);
     let problem: string | undefined;
     const stakes: NewStake[] = [];
+    const seen = new Set<string>();
     for (const hash of txHashes) {
+      // The transactions must be new and belong to this request: not reported twice, not
+      // reported for another request, and not mined before this request was made.
+      if (seen.has(hash.toLowerCase())) problem = `transaction ${hash} was reported twice`;
+      else if (opts.store.txHashUsedElsewhere(hash, request.id)) problem = `transaction ${hash} was already reported for another request`;
+      if (problem) break;
+      seen.add(hash.toLowerCase());
       try {
         const receipt = await opts.client.waitForTransactionReceipt({ hash, timeout: 180_000 });
+        const block = await opts.client.getBlock({ blockNumber: receipt.blockNumber });
         if (getAddress(receipt.from) !== owner) problem = `transaction ${hash} was not sent from the watched wallet`;
         else if (receipt.status !== "success") problem = `transaction ${hash} failed on chain`;
+        // A couple of minutes' slack for this computer's clock.
+        else if (Number(block.timestamp) < request.createdAt - 120) problem = `transaction ${hash} is older than this request`;
         else stakes.push(...stakesFromLogs(receipt.logs ?? [], owner));
       } catch {
         problem = `transaction ${hash} was not found on Base within 3 minutes`;
@@ -231,6 +243,15 @@ export function startSignServer(opts: SignServerOptions): Server {
       log(`sign server error: ${err instanceof Error ? err.message : String(err)}`);
       if (!res.headersSent) json(res, 500, { error: "Something went wrong. Try again." });
     });
+  });
+  // Without this a taken port would crash the whole bot (and a background service would keep
+  // restarting it), while whatever holds the port answers at the address users trust.
+  server.on("error", (err: NodeJS.ErrnoException) => {
+    const message = err.code === "EADDRINUSE"
+      ? `port ${opts.port} is already used by another program`
+      : err.code === "EACCES" ? `this account may not use port ${opts.port}` : err.message;
+    log(`signing page couldn't start: ${message}`);
+    opts.onListenError?.(message);
   });
   server.listen(opts.port, "127.0.0.1", () => log(`signing page on http://127.0.0.1:${opts.port}`));
   return server;

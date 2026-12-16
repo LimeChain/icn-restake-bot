@@ -381,6 +381,14 @@ export class Store {
   }
 
   /** Moves a request on. Only open → sent → done|failed is allowed; returns false otherwise. */
+  /** Whether another sign request already reported this transaction hash. */
+  txHashUsedElsewhere(hash: string, requestId: string): boolean {
+    const row = this.db
+      .prepare("SELECT 1 FROM sign_requests WHERE id <> ? AND tx_hashes IS NOT NULL AND instr(lower(tx_hashes), lower(?)) > 0 LIMIT 1")
+      .get(requestId, hash);
+    return row !== undefined;
+  }
+
   updateSignRequest(id: string, status: Exclude<SignRequestStatus, "open">, txHashes?: string[]): boolean {
     const from = status === "sent" ? "open" : "sent";
     const res = this.db

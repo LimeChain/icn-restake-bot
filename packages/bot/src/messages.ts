@@ -3,7 +3,7 @@ import { date, icnt, percent, relative, shortAddress, type Alert, type WalletSna
 import type { ChatSettings } from "./store.ts";
 
 export const escapeHtml = (text: string): string =>
-  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const heading = (address: string, label: string | null) =>
   label ? `<b>${escapeHtml(label)}</b> · <code>${shortAddress(address)}</code>` : `<code>${shortAddress(address)}</code>`;
