@@ -3,7 +3,7 @@
  * The rules it keeps are in full-auto.ts and docs/safety-model.md.
  */
 import { randomBytes } from "node:crypto";
-import { encodeFunctionData, formatEther, formatUnits, getAddress, type Address, type Hex } from "viem";
+import { TransactionNotFoundError, TransactionReceiptNotFoundError, encodeFunctionData, formatEther, formatUnits, getAddress, type Address, type Hex } from "viem";
 import type { PrivateKeyAccount } from "viem/accounts";
 import {
   BASE_CHAIN_ID,
@@ -28,7 +28,9 @@ import {
   MAX_GRANT_DAYS,
   SUGGESTED_HELPER_ETH,
   grantProblem,
+  confirmedStakes,
   normalizeSignature,
+  plannedNodes,
   readiness,
   runAutoRestake,
   smartAccountProblem,
@@ -39,7 +41,7 @@ import {
 import { escapeHtml } from "./messages.ts";
 import { lockLabel, planOptionsFor, renderDone, rotationLines, type RestakeService } from "./restake.ts";
 import { autoSetupUrl, signUrl } from "./sign-server.ts";
-import type { SignRequest, Store } from "./store.ts";
+import type { PendingAuto, SignRequest, Store } from "./store.ts";
 
 /** The setup link is used right away, so it doesn't need to live long. */
 export const SETUP_TTL_SECONDS = 30 * 60;
@@ -69,8 +71,14 @@ export interface AutoServiceDeps {
   helper: () => PrivateKeyAccount | undefined;
   /** Creates the helper key if needed. */
   ensureHelper: () => PrivateKeyAccount;
-  /** Sends a transaction from the helper key. */
-  sendTransaction: (helper: PrivateKeyAccount, tx: { to: Address; data: Hex; gas: bigint }) => Promise<Hex>;
+  /**
+   * Signs a helper-key transaction without sending it: the hash and signed bytes are saved first,
+   * then broadcast() sends exactly those bytes.
+   */
+  prepareTransaction: (helper: PrivateKeyAccount, tx: { to: Address; data: Hex; gas: bigint }) =>
+    Promise<{ nonce: number; hash: Hex; raw: Hex; broadcast: () => Promise<Hex> }>;
+  /** Sends signed bytes again, for a send the network dropped. */
+  sendRaw: (raw: Hex) => Promise<Hex>;
   /** Tells a chat something (used once the wallet has signed the permission). */
   /** check: add a "Check if it's ready" button for this address. */
   notify: (chatId: number, html: string, opts?: { check?: string }) => Promise<void>;
@@ -82,6 +90,8 @@ export interface AutoServiceDeps {
 export type AutoAttempt =
   /** Restaked on chain. */
   | { kind: "done"; text: string }
+  /** Nothing restaked, but there's something to tell the chat (budget too low, still waiting, stopped). */
+  | { kind: "notice"; text: string }
   /** Nothing to restake, or less than the minimum: skip quietly. */
   | { kind: "quiet" }
   /** Couldn't restake on its own; the caller offers the one-tap version with this reason. */
@@ -130,12 +140,98 @@ export class AutoService {
     }
   }
 
+  /**
+   * Checks Auto sends still waiting for a receipt: one that confirmed slowly, or one from before a
+   * restart. Runs on every poll. A missing receipt never counts as a failure on its own: a send is
+   * only closed without a receipt once finalized Base state shows it can no longer go through, or
+   * once the network has dropped it for a day. A dropped one is sent again, byte for byte, until then.
+   */
+  async reconcile(): Promise<void> {
+    for (const p of this.d.store.pendingAuto()) {
+      if (this.waiting.has(p.hash)) continue; // a run is still waiting on it
+      try {
+        await this.reconcileOne(p);
+      } catch (err) {
+        this.d.log?.(`pending Auto restake ${p.hash}: ${(err instanceof Error ? err.message : String(err)).split("\n")[0]}`);
+      }
+    }
+  }
+
+  private async receiptOf(hash: Hex) {
+    return this.d.client.getTransactionReceipt({ hash }).catch((err: unknown) => {
+      if (err instanceof TransactionReceiptNotFoundError) return undefined;
+      throw err;
+    });
+  }
+
+  private async reconcileOne(p: PendingAuto): Promise<void> {
+    let receipt = await this.receiptOf(p.hash);
+    let gone: { reason: string; pause: boolean } | undefined;
+    if (!receipt) {
+      gone = await this.whyItCantConfirm(p);
+      if (!gone) return; // still possible: check again on the next poll
+      receipt = await this.receiptOf(p.hash); // it may have confirmed meanwhile
+    }
+    let o: { success: boolean; detail: string; pause?: boolean; text: string };
+    if (receipt && receipt.transactionHash.toLowerCase() === p.hash.toLowerCase()) {
+      const stakes = receipt.status === "success" ? confirmedStakes(receipt, p.address, p.nodes) : undefined;
+      o = receipt.status !== "success"
+        ? { success: false, detail: "the transaction failed on chain", text: "❌ An earlier Auto restake failed on Base. Nothing was restaked." }
+        : stakes
+          ? { success: true, detail: `confirmed later on ${nodeList(p.nodes)}`, text: "🤖 An earlier Auto restake confirmed on Base." }
+          : { success: false, detail: "stake events don't match the plan", pause: true,
+              text: "⚠️ An earlier Auto restake went through on Base, but its stake events don't match the plan, so this chat is paused. Check the transaction, then /resume." };
+    } else if (gone) {
+      o = { success: false, detail: `not confirmed: ${gone.reason}`, pause: gone.pause,
+        text: `${gone.pause ? "⚠️" : "ℹ️"} An earlier Auto restake didn't go through: ${gone.reason}. Nothing was restaked.${gone.pause
+          ? " This chat is paused to be safe: check the gas account's history on Basescan, then /resume." : " The next run tries again."}` };
+    } else {
+      return;
+    }
+    if (this.d.store.settleAutoSend(p.hash, { success: o.success, detail: o.detail, gasUsed: receipt?.gasUsed, pause: o.pause })) {
+      await this.d.notify(p.chatId, `${o.text} ${txLink(p.hash)}`).catch(() => this.d.log?.("couldn't send the pending restake result"));
+    }
+  }
+
+  /** Why this send can no longer confirm, read from finalized Base state, or undefined if it still can. */
+  private async whyItCantConfirm(p: PendingAuto): Promise<{ reason: string; pause: boolean } | undefined> {
+    const client = this.d.client;
+    const block = await client.getBlock({ blockTag: "finalized" });
+    const used = await client.getTransactionCount({ address: p.helper, blockNumber: block.number });
+    // Only this bot sends from the gas account, so another transaction in this place is unexpected.
+    if (used > p.nonce) return { reason: "another transaction from the bot's gas account took its place", pause: true };
+    const grant = this.d.store.getGrant(p.grantId);
+    if (grant && block.timestamp > BigInt(grant.validUntil)) return { reason: "the permission ended before it confirmed", pause: false };
+    if (grant) {
+      const disabled = await client.readContract({ address: delegationManager.address, abi: delegationManagerAbi,
+        functionName: "disabledDelegations", args: [delegationHash(grant.delegation)], blockNumber: block.number });
+      if (disabled === true) return { reason: "the permission was cancelled on Base before it confirmed", pause: false };
+    }
+    const known = await client.getTransaction({ hash: p.hash }).then(() => true, (err: unknown) => {
+      if (err instanceof TransactionNotFoundError) return false;
+      throw err;
+    });
+    if (known) return undefined; // still waiting in the network
+    if (this.now() - p.createdAt > ONE_DAY) return { reason: "the network dropped it and it didn't confirm within a day", pause: false };
+    await this.d.sendRaw(p.raw).catch((err: unknown) =>
+      this.d.log?.(`sending ${p.hash} again failed: ${(err instanceof Error ? err.message : String(err)).split("\n")[0]}`));
+    return undefined;
+  }
+
   private running: Promise<void> = Promise.resolve();
+  /** Sends a run is still waiting on, so reconcile() leaves them to it. */
+  private readonly waiting = new Set<Hex>();
 
   private async runOnce(chatId: number, address: string, opts: { ignoreMin?: boolean }): Promise<AutoAttempt | undefined> {
     const now = this.now();
-    const grant = this.d.store.activeGrant(chatId, address, now);
+    const store = this.d.store;
+    const grant = store.activeGrant(chatId, address, now);
     if (!grant) return undefined;
+    // One Auto send per wallet at a time. One-tap restakes aren't held back: the wallet signs those.
+    const pending = store.pendingAutoFor(address);
+    if (pending) {
+      return { kind: "notice", text: `⏳ Auto mode is still waiting for its last restake to confirm on Base (${txLink(pending.hash)}), so it didn't start another. It checks again on every poll.` };
+    }
     const fallback = (reason: string): AutoAttempt => ({ kind: "fallback", reason });
     const helper = this.d.helper();
     if (!helper) return fallback("this bot's helper key file is missing");
@@ -162,21 +258,67 @@ export class AutoService {
       ? `\n${icnt(plan.icntSkipped.amount)} of ICNT staking rewards waited, because your Auto mode ICNT budget has ${icnt(plan.icntSkipped.budget)} left. Raise it with /auto budget <code>ICNT</code>.`
       : "";
     if (plan.calls.length === 0) {
-      if (plan.icntSkipped) return { kind: "done", text: `⏰ Nothing restaked this time.${budgetNote}` };
+      if (plan.icntSkipped) return { kind: "notice", text: `⏰ Nothing restaked this time.${budgetNote}` };
       return { kind: "quiet" };
     }
-    const result = await runAutoRestake(
-      { client: this.d.client, helper, sendTransaction: (tx) => this.d.sendTransaction(helper, tx) },
-      grant,
-      plan,
-    );
+    const used = plannedNodes(plan);
+    let stopped = false;
+    let unsent: string | undefined;
+    let sent: Hex | undefined;
+    let result;
+    try {
+      result = await runAutoRestake({
+        client: this.d.client, helper,
+        sendTransaction: async (tx) => {
+          const prepared = await this.d.prepareTransaction(helper, tx);
+          // Last look before sending: a /pause or /auto revoke may have come in during the checks.
+          // Nothing is awaited between here and the journal entry.
+          if (store.getChat(chatId)?.paused || store.activeGrant(chatId, address, this.now())?.id !== grant.id || store.pendingAutoFor(address)) {
+            stopped = true;
+            throw new Error("stopped before sending");
+          }
+          store.recordAutoSend({ address: owner, chatId, hash: prepared.hash, raw: prepared.raw, helper: helper.address, nonce: prepared.nonce, grantId: grant.id, nodes: used });
+          sent = prepared.hash;
+          this.waiting.add(sent);
+          try {
+            await prepared.broadcast();
+          } catch (err) {
+            // The RPC may have passed it on and then failed. Only forget it if no node knows it.
+            const known = await this.d.client.getTransaction({ hash: prepared.hash }).then(() => true, () => false);
+            if (!known) {
+              store.dropAutoSend(prepared.hash);
+              sent = undefined;
+              unsent = err instanceof Error ? err.message.split("\n")[0] : String(err);
+            }
+            throw err;
+          }
+          return prepared.hash;
+        },
+      }, grant, plan);
+    } catch (err) {
+      if (stopped) return { kind: "notice", text: "🛑 Auto restake stopped before sending: Auto mode was paused or turned off meanwhile." };
+      if (unsent !== undefined) {
+        store.logAction({ chatId, address: owner, kind: "auto-restake-failed", detail: `not sent: ${unsent}` });
+        return fallback(`Base didn't accept the transaction (${escapeHtml(unsent)})`);
+      }
+      if (!sent) throw err;
+      return { kind: "notice", text: `⏳ Auto restake sent, but the network didn't confirm it got it. The bot keeps checking. ${txLink(sent)}` };
+    } finally {
+      if (sent) this.waiting.delete(sent);
+    }
     if (!result.ok) {
-      this.d.store.logAction({ chatId, address: owner, kind: "auto-restake-failed", detail: result.problem, txHash: result.sent });
+      if (result.pending && result.sent) {
+        return { kind: "notice", text: `⏳ Auto restake sent, not confirmed yet. The bot checks again on every poll and tells you the result. ${txLink(result.sent)}` };
+      }
+      if (result.review && result.sent) {
+        store.settleAutoSend(result.sent, { success: false, detail: result.problem, pause: true });
+        return { kind: "notice", text: `⚠️ The Auto restake went through on Base, but its stake events don't match the plan, so this chat is paused. Check the transaction, then /resume. ${txLink(result.sent)}` };
+      }
+      if (result.sent) store.settleAutoSend(result.sent, { success: false, detail: result.problem });
+      else store.logAction({ chatId, address: owner, kind: "auto-restake-failed", detail: result.problem });
       return fallback(result.sent ? `${escapeHtml(result.problem)} (${txLink(result.sent)})` : escapeHtml(result.problem));
     }
-    const used = plan.allocations.filter((a) => a.linkAmount + a.icntAmount > 0n).map((a) => a.nodeId);
-    this.d.store.logAction({ chatId, address: owner, kind: "auto-restake", detail: `${icnt(plan.total)} on ${nodeList(used)}`, txHash: result.txHash, gasUsed: result.gasUsed });
-    this.d.store.countRestake(chatId, owner); // next turn goes to the next node
+    store.settleAutoSend(result.txHash, { success: true, detail: `${icnt(plan.total)} on ${nodeList(used)}`, gasUsed: result.gasUsed }); // also moves to the next node
     const byId = new Map<string, ScalerNodeSummary>(all.map((n) => [n.id.toString(), n]));
     const done = renderDone(`Restake ${icnt(plan.total)}`, [result.txHash], result.stakes, byId).replace("✅ <b>Restake done:</b>", "🤖 <b>Restaked automatically:</b>");
     const gasNote = await this.lowGasNote(helper.address);
@@ -312,7 +454,7 @@ export class AutoService {
    * The setup page sends the wallet's signature here. Checks it, then turns Auto mode on and tells
    * the chat. Returns an error in plain words, or ok.
    */
-  async acceptSignature(request: SignRequest, rawSignature: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  async acceptSignature(request: SignRequest, rawSignature: string): Promise<{ ok: true; notificationFailed?: boolean } | { ok: false; error: string }> {
     if (request.kind !== "grant" || request.grantId === null) return { ok: false, error: "This link isn't an Auto mode setup." };
     // "sent"/"done": the budget step went through first, which is the normal order.
     if (request.status === "failed" || this.now() > request.expiresAt) return { ok: false, error: "This link has expired. Send /auto setup for a new one." };
@@ -352,14 +494,21 @@ export class AutoService {
     const left = [
       needsGas ? `Send the bot's gas account about ${SUGGESTED_HELPER_ETH} ETH on Base: <code>${helper}</code>` : "",
     ].filter((l) => l !== "");
-    await this.d.notify(request.chatId, [
+    const message = [
       `🤖 <b>Permission signed</b> for <code>${owner}</code>, until ${date(grant.validUntil)}.`,
       when,
       left.length ? `\n<b>Left before it can run:</b>\n${left.map((l, i) => `${i + 2}. ${l}`).join("\n")}\nThen tap the button below to check.` : "\nAll set: Auto mode runs on your schedule.",
       "",
       "Turn it off any time with /auto revoke.",
-    ].filter((l) => l !== "").join("\n"), { check: owner });
-    return { ok: true };
+    ].filter((l) => l !== "").join("\n");
+    // The permission is already on. A failed message mustn't make the page ask for a new signature.
+    try {
+      await this.d.notify(request.chatId, message, { check: owner });
+      return { ok: true };
+    } catch {
+      this.d.log?.("permission activated, but the Telegram message failed");
+      return { ok: true, notificationFailed: true };
+    }
   }
 
   /** For the setup page's last step: the gas account's balance. */
@@ -516,7 +665,9 @@ export class AutoService {
       const left = isUnlimited(allowance) ? "unlimited" : `${icnt(allowance)} left`;
       calls.push({ to: icnToken.address, data: approveData(0n), label: `Set the ICNT budget (${left}) back to 0` });
     }
+    const pending = this.d.store.pendingAutoFor(owner);
     const lines = ["🛑 <b>Auto mode is off in this bot.</b> It won't use the permission any more."];
+    if (pending) lines.push(`A restake it sent earlier may still confirm: ${txLink(pending.hash)}`);
     if (calls.length === 0) return { text: lines.join("\n") };
     const id = randomBytes(16).toString("hex");
     this.d.store.createSignRequest({

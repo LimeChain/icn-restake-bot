@@ -21,6 +21,7 @@ let account = null;
 // With a budget step, the signature stays on this page until the budget transaction is confirmed,
 // so the bot never holds a signed permission while the wallet's ICNT allowance is above the budget.
 let heldSignature = null;
+let notificationFailed = false;
 
 function setStatus(text, kind) {
   const el = $("status");
@@ -154,6 +155,7 @@ async function submitSignature(signature) {
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || !body.ok) throw new Error(body.error || "The bot didn't accept the signature.");
+  notificationFailed = !!body.notificationFailed;
 }
 
 // --- Step 2: ICNT budget -------------------------------------------------------------------
@@ -229,7 +231,9 @@ async function sendBudget() {
 // --- Finished steps: a ✅ line instead of their instructions --------------------------------
 
 function signDone(text) {
-  $("sign-heading").textContent = text || "✅ 1. Permission signed";
+  $("sign-heading").textContent = text || (notificationFailed
+    ? "✅ 1. Permission active. Telegram could not be notified. Check /auto when you reconnect."
+    : "✅ 1. Permission signed");
   for (const el of ["sign-text", "before", "wallets"]) $(el).style.display = "none"; // .actions sets display, so hidden alone isn't enough
 }
 
@@ -327,7 +331,7 @@ async function checkGas() {
     for (const el of document.querySelectorAll(".gas-manual")) el.style.display = "none";
     $("gas-status").className = "ok";
     $("gas-status").textContent = `Received: the gas account has ${gas.balance} ETH.`;
-    return setStatus("All set: Auto mode will restake on your schedule. The bot confirms in Telegram. You can close this tab.", "ok");
+    return setStatus("Setup complete. Check /auto for your schedule. You can close this tab.", "ok");
   }
   $("gas-step").hidden = false;
   renderGasWallets(gas);

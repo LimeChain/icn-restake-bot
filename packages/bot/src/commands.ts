@@ -126,6 +126,6 @@ export function pause(deps: CommandDeps, chatId: number, paused: boolean): strin
   deps.store.ensureChat(chatId);
   deps.store.setPaused(chatId, paused);
   return paused
-    ? "Alerts and scheduled restakes paused. Nothing automatic happens until you send /resume."
+    ? "Alerts and scheduled restakes paused. Nothing automatic happens until you send /resume. A restake already sent can still confirm."
     : "Alerts and scheduled restakes are back on.";
 }

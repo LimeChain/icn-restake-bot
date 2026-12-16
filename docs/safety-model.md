@@ -218,8 +218,14 @@ The bot (packages/bot: full-auto.ts, auto-service.ts, public/auto.*) now does th
   ICNT `approve` to the proxy: the budget.
 - Each scheduled run with an active grant plans with `approvals: "none"`, checks every call with
   `groupForCall` plus the pinned lock, re-checks the signature and the DeleGator code, simulates the
-  exact redeem from the helper, checks the helper's gas, then sends. Any failure sends nothing and
-  falls back to the one-tap link with the reason. One-tap restakes while Auto mode is on use
+  exact redeem from the helper, checks the helper's gas, then signs the transaction locally. Any
+  failure up to here sends nothing and falls back to the one-tap link with the reason. Right before
+  sending it checks once more that the chat isn't paused and the grant is still the active one, saves
+  the hash and signed bytes, and only then broadcasts. Only a receipt for that exact hash, with the
+  owner's stake events on the planned nodes, counts. Without a receipt the send stays open across
+  restarts and blocks the next Auto run for that wallet; it is re-broadcast if dropped, and closed
+  without counting after a day or once finalized Base state shows it can't land (nonce used, grant
+  ended or disabled; a used nonce also pauses the chat). One-tap restakes while Auto mode is on use
   `keep-budget`, so they don't shrink the budget.
 - `/auto revoke` stops local use at once and offers `disableDelegation` for every signed grant
   still live on chain (skipping ones already disabled) plus `approve(proxy, 0)`; the signing page

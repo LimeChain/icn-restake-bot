@@ -13,17 +13,19 @@ const ADDR = "0x1111111111111111111111111111111111111111";
 const ID = "0123456789abcdef0123456789abcdef";
 /** When the fake receipts' block was mined; requests in these tests are made at 0. */
 let blockTime = 500n;
+/** When set, every fake receipt names this transaction instead of the one asked for. */
+let receiptHash: string | undefined;
 const HASH = `0x${"ab".repeat(32)}`;
 const call = { to: "0x9131f272d9eAA4BeC30eb4254C78B50Df7bc8791", data: "0x49478ccd", label: "Claim" };
 
 let server: Server | undefined;
-afterEach(() => { server?.close(); blockTime = 500n; });
+afterEach(() => { server?.close(); blockTime = 500n; receiptHash = undefined; });
 
 function fakeClient(simOk = true, receiptFrom = ADDR): IcnClient {
   return {
     getBlockNumber: async () => 100n,
     simulateBlocks: async () => [{ calls: [{ status: simOk ? "success" : "failure", data: "0x", gasUsed: 1n }] }],
-    waitForTransactionReceipt: async () => ({ from: receiptFrom, status: "success", blockNumber: 99n }),
+    waitForTransactionReceipt: async ({ hash }: { hash: string }) => ({ transactionHash: receiptHash ?? hash, from: receiptFrom, status: "success", blockNumber: 99n }),
     getBlock: async () => ({ timestamp: blockTime }),
   } as unknown as IcnClient;
 }
@@ -139,6 +141,15 @@ describe("sign server", () => {
     expect((await post(newer, [HASH2])).status).toBe(202); // mined at 500, request made at 900
     await vi.waitFor(() => expect(onFinished).toHaveBeenCalledTimes(3));
     expect(onFinished.mock.calls[2]![1]).toMatchObject({ ok: false, problem: expect.stringMatching(/older than this request/) });
+  });
+
+  it("refuses a receipt for a different transaction (a replacement)", async () => {
+    const { port, onFinished } = await setup();
+    receiptHash = `0x${"9".repeat(64)}`;
+    const post = (txHashes: string[]) => req(port, "POST", `/api/requests/${ID}/sent`, { origin: `http://127.0.0.1:${port}`, "content-type": "application/json" }, JSON.stringify({ txHashes }));
+    expect((await post([HASH])).status).toBe(202);
+    await vi.waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
+    expect(onFinished.mock.calls[0]![1]).toMatchObject({ ok: false, problem: expect.stringMatching(/different transaction/) });
   });
 });
 

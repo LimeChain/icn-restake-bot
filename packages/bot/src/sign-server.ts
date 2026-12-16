@@ -42,7 +42,7 @@ export interface SignServerOptions {
   /** The page couldn't start (for example, the port is taken). The bot keeps running without it. */
   onListenError?: (message: string) => void;
   /** Auto mode setup: checks the wallet's signature and turns Auto mode on. */
-  onSignature?: (request: SignRequest, signature: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onSignature?: (request: SignRequest, signature: string) => Promise<{ ok: true; notificationFailed?: boolean } | { ok: false; error: string }>;
 }
 
 export interface SignOutcome {
@@ -113,7 +113,12 @@ export function startSignServer(opts: SignServerOptions): Server {
       if (problem) break;
       seen.add(hash.toLowerCase());
       try {
-        const receipt = await opts.client.waitForTransactionReceipt({ hash, timeout: 180_000 });
+        // checkReplacement off: only the reported transaction itself counts, never a replacement.
+        const receipt = await opts.client.waitForTransactionReceipt({ hash, timeout: 180_000, checkReplacement: false });
+        if (receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) {
+          problem = "the receipt belongs to a different transaction. Check the original in your wallet";
+          break;
+        }
         const block = await opts.client.getBlock({ blockNumber: receipt.blockNumber });
         if (getAddress(receipt.from) !== owner) problem = `transaction ${hash} was not sent from the watched wallet`;
         else if (receipt.status !== "success") problem = `transaction ${hash} failed on chain`;

@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { encodeFunctionData, hashTypedData, type Hex } from "viem";
+import { TransactionNotFoundError, TransactionReceiptNotFoundError, encodeAbiParameters, encodeEventTopics, encodeFunctionData, hashTypedData, type Hex } from "viem";
+import { makeSnapshot } from "../../core/test/fixtures.ts";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import {
   ONE_DAY,
@@ -44,11 +45,21 @@ const stake = (node: bigint, lockDays = LOCK) => ({
   data: encodeFunctionData({ abi: hpDelegationAbi, functionName: "delegateCollateral", args: [node, 10n ** 18n, BigInt(lockDays * ONE_DAY)] }),
   label: `Stake on #${node}`,
 });
-const plan = (...calls: ReturnType<typeof stake>[]) => ({ calls, total: 10n ** 18n, allocations: [], lockDays: LOCK } as unknown as RestakePlan);
+const HASH: Hex = `0x${"cd".repeat(32)}`;
+/** A CollateralDelegated log for the owner on this node, as ICN emits it. */
+function stakeEvent(nodeId = 8n) {
+  return {
+    address: icnProtocol.address,
+    topics: encodeEventTopics({ abi: hpDelegationAbi, eventName: "CollateralDelegated", args: { nodeId, delegator: owner.address, amount: 10n ** 18n } }),
+    data: encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [1n, 1_921_307_289n]),
+  };
+}
+const plan = (...calls: ReturnType<typeof stake>[]) =>
+  ({ calls, total: 10n ** 18n, allocations: [{ nodeId: 8n, linkAmount: 0n, icntAmount: 1n }], lockDays: LOCK } as unknown as RestakePlan);
 
 /** A store with chat 1 watching the owner, restaking on #8 for 4 years, and a grant (pending or signed). */
-async function storeWithGrant(sign: "owner" | "stranger" | "none" = "owner", nodes = [8n], validUntil = NOW + 180 * ONE_DAY) {
-  const store = new Store(":memory:");
+async function storeWithGrant(sign: "owner" | "stranger" | "none" = "owner", nodes = [8n], validUntil = NOW + 180 * ONE_DAY, file = ":memory:") {
+  const store = new Store(file);
   store.ensureChat(1);
   store.addWatch(1, owner.address, "main");
   store.setRestakeTargets(1, owner.address, [{ nodeId: 8n, weight: 1 }]);
@@ -74,7 +85,7 @@ function fakeClient(o: { code?: string; simOk?: boolean; balance?: bigint; recei
     getGasPrice: vi.fn(async () => 10_000_000n),
     getBlockNumber: vi.fn(async () => 100n),
     simulateBlocks: vi.fn(async () => [{ calls: [{ status: o.simOk === false ? "failure" : "success", data: "0x", gasUsed: 400_000n }] }]),
-    waitForTransactionReceipt: vi.fn(async () => ({ status: o.receipt ?? "success", logs: [] })),
+    waitForTransactionReceipt: vi.fn(async () => ({ status: o.receipt ?? "success", transactionHash: HASH, logs: [stakeEvent()] })),
   } as unknown as IcnClient;
 }
 
@@ -177,6 +188,28 @@ describe("runAutoRestake", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("only counts the reported transaction itself, never a replacement", async () => {
+    const { grant } = await storeWithGrant();
+    const client = fakeClient();
+    vi.mocked(client.waitForTransactionReceipt).mockResolvedValue({ status: "success", transactionHash: "0x34", logs: [stakeEvent()] } as never);
+    expect((await run(grant, client)).result).toMatchObject({ ok: false, pending: true });
+    expect(client.waitForTransactionReceipt).toHaveBeenCalledWith(expect.objectContaining({ checkReplacement: false }));
+  });
+
+  it.each([[], [stakeEvent(9n)]].map((logs) => ({ logs })))("needs the planned stake events in the receipt ($logs.length logs)", async ({ logs }) => {
+    const { grant } = await storeWithGrant();
+    const client = fakeClient();
+    vi.mocked(client.waitForTransactionReceipt).mockResolvedValue({ transactionHash: HASH, status: "success", logs } as never);
+    expect((await run(grant, client)).result).toMatchObject({ ok: false, review: true });
+  });
+
+  it("treats a receipt that doesn't come in time as unresolved, not failed", async () => {
+    const { grant } = await storeWithGrant();
+    const client = fakeClient();
+    vi.mocked(client.waitForTransactionReceipt).mockRejectedValue(new Error("timeout"));
+    expect((await run(grant, client)).result).toMatchObject({ ok: false, pending: true, sent: HASH });
+  });
+
   it("reports a transaction that failed on chain", async () => {
     const { grant } = await storeWithGrant();
     const { result } = await run(grant, fakeClient({ receipt: "reverted" }));
@@ -228,11 +261,140 @@ describe("AutoService", () => {
     const auto = new AutoService({
       store, client, restake, signPort: 8787, notify, now: () => NOW,
       helper: () => helper, ensureHelper: () => helper,
-      sendTransaction: vi.fn(async (): Promise<Hex> => "0x"),
+      prepareTransaction: vi.fn(async () => ({ nonce: 7, hash: HASH, raw: "0x02" as Hex, broadcast: async () => HASH })),
+      sendRaw: vi.fn(async (): Promise<Hex> => HASH),
       ...extra,
     });
     return { auto, notify, restake };
   }
+
+  /** A client that also answers the receipt checks on later polls. */
+  function pendingClient(o: { receipt?: "success" | "empty" | "missing" | "error"; known?: boolean; nonceUsed?: boolean; blockTime?: number; disabled?: boolean } = {}) {
+    return Object.assign(fakeClient(), {
+      getTransactionReceipt: vi.fn(async () => {
+        if (o.receipt === "error") throw new Error("offline");
+        if (!o.receipt || o.receipt === "missing") throw new TransactionReceiptNotFoundError({ hash: HASH });
+        return { status: "success", transactionHash: HASH, logs: o.receipt === "empty" ? [] : [stakeEvent()], gasUsed: 123n };
+      }),
+      getBlock: vi.fn(async () => ({ number: 123n, timestamp: BigInt(o.blockTime ?? NOW) })),
+      getTransactionCount: vi.fn(async () => (o.nonceUsed ? 8 : 7)),
+      getTransaction: vi.fn(async () => {
+        if (o.known) return { hash: HASH };
+        throw new TransactionNotFoundError({ hash: HASH });
+      }),
+      readContract: vi.fn(async () => (o.disabled ? true : 0n)),
+    }) as unknown as IcnClient;
+  }
+  const record = (store: Store, grantId: number, createdAt = NOW) =>
+    store.recordAutoSend({ address: owner.address, chatId: 1, hash: HASH, raw: "0x02", helper: helper.address, nonce: 7, grantId, nodes: [8n] }, createdAt);
+
+  it.each(["pause", "revoke"])("stops a signed transaction before sending on %s", async (change) => {
+    const { store } = await storeWithGrant();
+    const broadcast = vi.fn(async (): Promise<Hex> => HASH);
+    const { auto, restake } = service(store, fakeClient(), {
+      prepareTransaction: async () => {
+        if (change === "pause") store.setPaused(1, true);
+        else store.revokeGrants(1, owner.address);
+        return { nonce: 7, hash: HASH, raw: "0x02", broadcast };
+      },
+    });
+    vi.mocked(restake.read).mockResolvedValue(makeSnapshot({ address: owner.address }));
+    expect(await auto.run(1, owner.address)).toMatchObject({ kind: "notice", text: expect.stringContaining("stopped before sending") });
+    expect(broadcast).not.toHaveBeenCalled();
+    expect(store.pendingAuto()).toHaveLength(0);
+  });
+
+  it("saves the send before it goes out, waits on it, and settles a late receipt once, also after a restart", async () => {
+    const file = path.join(mkdtempSync(path.join(tmpdir(), "icn-pending-")), "db.sqlite");
+    const { store } = await storeWithGrant("owner", [8n], NOW + 180 * ONE_DAY, file);
+    const client = fakeClient();
+    vi.mocked(client.waitForTransactionReceipt).mockRejectedValue(new Error("timeout"));
+    const broadcast = vi.fn(async (): Promise<Hex> => {
+      expect(store.pendingAutoFor(owner.address)?.hash).toBe(HASH); // saved first
+      return HASH;
+    });
+    const { auto, restake } = service(store, client, { prepareTransaction: async () => ({ nonce: 7, hash: HASH, raw: "0x02", broadcast }) });
+    vi.mocked(restake.read).mockResolvedValue(makeSnapshot({ address: owner.address }));
+    expect(await auto.run(1, owner.address)).toMatchObject({ kind: "notice", text: expect.stringContaining("not confirmed yet") });
+    expect(await auto.run(1, owner.address)).toMatchObject({ kind: "notice", text: expect.stringContaining("still waiting") });
+    expect(broadcast).toHaveBeenCalledOnce();
+    store.close();
+
+    const reopened = new Store(file);
+    expect(reopened.pendingAutoFor(owner.address)).toMatchObject({ hash: HASH, raw: "0x02", nonce: 7, nodes: [8n] });
+    const after = service(reopened, pendingClient({ receipt: "success" }));
+    await after.auto.reconcile();
+    await after.auto.reconcile();
+    expect(after.notify).toHaveBeenCalledOnce();
+    expect(after.notify).toHaveBeenCalledWith(1, expect.stringContaining("confirmed on Base"));
+    expect(reopened.pendingAuto()).toHaveLength(0);
+    expect(reopened.getRestakeSettings(1, owner.address)?.run).toBe(1); // next turn
+    reopened.close();
+  });
+
+  it("forgets a send the network refused outright, and offers the link instead", async () => {
+    const { store } = await storeWithGrant();
+    const client = pendingClient({ known: false });
+    const { auto, restake } = service(store, client, {
+      prepareTransaction: async () => ({ nonce: 7, hash: HASH, raw: "0x02", broadcast: async () => { throw new Error("insufficient funds"); } }),
+    });
+    vi.mocked(restake.read).mockResolvedValue(makeSnapshot({ address: owner.address }));
+    expect(await auto.run(1, owner.address)).toMatchObject({ kind: "fallback", reason: expect.stringContaining("insufficient funds") });
+    expect(store.pendingAuto()).toHaveLength(0);
+  });
+
+  it("keeps waiting on a send the network may have, even if sending reported an error", async () => {
+    const { store } = await storeWithGrant();
+    const { auto, restake } = service(store, pendingClient({ known: true }), {
+      prepareTransaction: async () => ({ nonce: 7, hash: HASH, raw: "0x02", broadcast: async () => { throw new Error("timeout"); } }),
+    });
+    vi.mocked(restake.read).mockResolvedValue(makeSnapshot({ address: owner.address }));
+    expect(await auto.run(1, owner.address)).toMatchObject({ kind: "notice" });
+    expect(store.pendingAutoFor(owner.address)?.hash).toBe(HASH);
+  });
+
+  it.each([
+    { name: "still in the network", o: { known: true }, settled: false, paused: false, resent: false },
+    { name: "an RPC error", o: { receipt: "error" as const }, settled: false, paused: false, resent: false },
+    { name: "dropped: sent again", o: {}, settled: false, paused: false, resent: true },
+    { name: "dropped for over a day", o: {}, age: ONE_DAY + 1, settled: true, paused: false, resent: false },
+    { name: "its place taken by another transaction", o: { nonceUsed: true }, settled: true, paused: true, resent: false },
+    { name: "the permission cancelled", o: { disabled: true }, settled: true, paused: false, resent: false },
+    { name: "the permission ended", o: { blockTime: NOW + 200 * ONE_DAY }, settled: true, paused: false, resent: false },
+  ])("a missing receipt: $name", async ({ o, age, settled, paused, resent }) => {
+    const { store, grantId } = await storeWithGrant();
+    record(store, grantId, NOW - (age ?? 60));
+    const { auto, notify } = service(store, pendingClient(o));
+    const sendRaw = vi.fn(async (): Promise<Hex> => HASH);
+    (auto as unknown as { d: AutoServiceDeps }).d.sendRaw = sendRaw;
+    await auto.reconcile();
+    expect(store.pendingAutoFor(owner.address) === undefined).toBe(settled);
+    expect(store.getChat(1)?.paused).toBe(paused);
+    expect(store.getRestakeSettings(1, owner.address)?.run).toBe(0); // never counted as a restake
+    expect(sendRaw).toHaveBeenCalledTimes(resent ? 1 : 0);
+    if (resent) expect(sendRaw).toHaveBeenCalledWith("0x02");
+    expect(notify).toHaveBeenCalledTimes(settled ? 1 : 0);
+  });
+
+  it("pauses, without counting, when a late receipt has no matching stake events", async () => {
+    const { store, grantId } = await storeWithGrant();
+    record(store, grantId);
+    await service(store, pendingClient({ receipt: "empty" })).auto.reconcile();
+    expect(store.pendingAuto()).toHaveLength(0);
+    expect(store.getChat(1)?.paused).toBe(true);
+    expect(store.getRestakeSettings(1, owner.address)?.run).toBe(0);
+  });
+
+  it("counts a budget-only skip as skipped, and still sends its notice", async () => {
+    const { store } = await storeWithGrant();
+    store.setSchedule(1, owner.address, "daily", 0, NOW - ONE_DAY);
+    const { auto, restake } = service(store, fakeClient());
+    vi.mocked(restake.read).mockResolvedValue(makeSnapshot({ address: owner.address, linkStakes: [] }));
+    const send = vi.fn(async () => {});
+    const result = await runScheduledRestakes({ store, auto: auto.run.bind(auto), now: () => NOW, send, propose: vi.fn(), sendProposal: vi.fn() });
+    expect(result).toMatchObject({ skipped: 1, automatic: 0 });
+    expect(send).toHaveBeenCalledWith(1, expect.stringContaining("budget"));
+  });
 
   it("runs Auto mode one at a time, so /auto now can't overlap a scheduled run", async () => {
     const { store } = await storeWithGrant();
@@ -301,6 +463,17 @@ describe("AutoService", () => {
     expect(store.getSchedule(1, owner.address)!.frequency).toBe("weekly");
     expect(notify).toHaveBeenCalledWith(1, expect.stringContaining("Permission signed"), { check: owner.address });
     expect((await auto.acceptSignature(request, await owner.signTypedData(typed))).ok).toBe(false); // once
+  });
+
+  it("keeps an activated permission and says so when the Telegram message fails", async () => {
+    const { store, grantId, grant } = await storeWithGrant("none");
+    const { auto, notify } = service(store, fakeClient());
+    notify.mockRejectedValueOnce(new Error("offline"));
+    const id = "f".repeat(32);
+    store.createSignRequest({ id, chatId: 1, address: owner.address, summary: "setup", calls: [], createdAt: NOW, expiresAt: NOW + 600, kind: "grant", grantId });
+    const signature = await owner.signTypedData(delegationTypedData(grant.delegation));
+    expect(await auto.acceptSignature(store.getSignRequest(id)!, signature)).toEqual({ ok: true, notificationFailed: true });
+    expect(store.activeGrant(1, owner.address, NOW)?.id).toBe(grantId);
   });
 
   it("won't take a signature while the allowance is above the budget, and takes it after the budget step", async () => {

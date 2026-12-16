@@ -4,7 +4,7 @@ import { parseIcnt, percent, type IcnClient } from "@icn-agent-toolkit/core";
 import { getAddress, type Address } from "viem";
 import { MAX_RESTAKE_NODES } from "@icn-agent-toolkit/restaker";
 import type { AutoReply, AutoService } from "./auto-service.ts";
-import { HELPER_KEY_EXPLAINED } from "./messages.ts";
+import { HELPER_KEY_EXPLAINED, escapeHtml } from "./messages.ts";
 import { GRANT_DAY_CHOICES } from "./full-auto.ts";
 import * as cmd from "./commands.ts";
 import {
@@ -113,11 +113,29 @@ async function sendAutoReply(bot: Bot, chatId: number, r: AutoReply): Promise<vo
   }
 }
 
+/**
+ * Stops that still apply when sent while the bot was off: /pause, /auto … off, /auto … revoke and
+ * their buttons (ax: turns Auto mode off, au:…:o turns the schedule off).
+ */
+export function isStop(text: string, callbackData: string): boolean {
+  if (/^(ax:[0-9a-f]{40}|au:[0-9a-f]{40}:o)$/.test(callbackData)) return true;
+  const m = /^\/(pause|auto)(?:@\w+)?(?:\s+(.*))?$/i.exec(text);
+  if (!m) return false;
+  if (m[1]!.toLowerCase() === "pause") return true;
+  const last = (m[2] ?? "").trim().split(/\s+/).at(-1)?.toLowerCase();
+  return last === "revoke" || last === "off";
+}
+
 export interface BotOptions extends cmd.CommandDeps {
   token: string;
   /** If set, only these chat ids may use the bot (private phase). */
   allowedChatIds?: Set<number>;
   log?: (message: string) => void;
+  /**
+   * Updates sent while the bot was off: messages dated before startedAt, and button taps with an
+   * update id up to lastQueuedUpdate. Of those only stops run (see isStop); the rest are skipped.
+   */
+  queued?: { startedAt: number; lastQueuedUpdate?: number };
   /** Approve mode. Without it /restake explains that restaking isn't set up. */
   restake?: { service: RestakeService; client: IcnClient; auto?: AutoService };
 }
@@ -157,6 +175,25 @@ export function createBot(opts: BotOptions): Bot {
       if (!isRestakeCommand(text) && !isRestakeButton(data)) return next();
       if (ctx.callbackQuery) await ctx.answerCallbackQuery();
       if (ctx.chat) await ctx.reply(lockFirst(ctx.chat.id), html);
+    });
+  }
+
+  if (opts.queued) {
+    const queued = opts.queued; // read live: main fills in lastQueuedUpdate after init
+    bot.use(async (ctx, next) => {
+      const { startedAt, lastQueuedUpdate } = queued;
+      const date = ctx.msg?.date;
+      const late = ctx.callbackQuery
+        ? lastQueuedUpdate !== undefined && ctx.update.update_id <= lastQueuedUpdate
+        : date !== undefined && date < startedAt;
+      if (!late) return next();
+      // Sent while the bot was off. A stop still applies; anything else may act on an old view.
+      const text = (ctx.msg?.text ?? ctx.msg?.caption ?? "").trim();
+      if (isStop(text, ctx.callbackQuery?.data ?? "")) return next();
+      if (ctx.callbackQuery) return ctx.answerCallbackQuery({ text: "Tapped while the bot was off. Tap again if you still want it." }).catch(() => {});
+      if (text.startsWith("/")) {
+        await ctx.reply(`<code>${escapeHtml(text.slice(0, 60))}</code> came in while the bot was off, so it was skipped. Send it again if you still want it.`, html);
+      }
     });
   }
 
@@ -381,7 +418,7 @@ export function createBot(opts: BotOptions): Bot {
         // Runs what the schedule would run, now, whatever the minimum.
         const attempt = await auto.run(ctx.chat.id, w.address, { ignoreMin: true });
         if (!attempt) return reply(ctx, "Auto mode isn't on for this address. Set it up with /auto setup.");
-        if (attempt.kind === "done") return reply(ctx, attempt.text);
+        if (attempt.kind === "done" || attempt.kind === "notice") return reply(ctx, attempt.text);
         if (attempt.kind === "quiet") return reply(ctx, "Nothing to restake right now.");
         await reply(ctx, `🤖 Auto mode couldn't restake on its own: ${attempt.reason}.`);
         return propose(ctx, w.address);
@@ -438,12 +475,16 @@ export function createBot(opts: BotOptions): Bot {
   // ag:<address> sets up fully automatic restakes, ax:<address> turns them off.
   bot.callbackQuery(/^(ag|ax):([0-9a-f]{40})$/, async (ctx) => {
     const w = watchFor(ctx.chat!.id, ctx.match[2]!);
-    await ctx.answerCallbackQuery();
     const auto = opts.restake?.auto;
-    if (!w || !auto) return;
+    if (!w || !auto) return ctx.answerCallbackQuery();
+    if (ctx.match[1] === "ax") {
+      // Turning it off mustn't wait on (or fail with) Telegram's acknowledgement of the tap.
+      void ctx.answerCallbackQuery().catch(() => {});
+      return sendAutoReply(bot, ctx.chat!.id, await auto.revoke(ctx.chat!.id, w.address));
+    }
+    await ctx.answerCallbackQuery();
     await ctx.replyWithChatAction("typing");
-    const r = ctx.match[1] === "ag" ? await auto.setup(ctx.chat!.id, w.address) : await auto.revoke(ctx.chat!.id, w.address);
-    return sendAutoReply(bot, ctx.chat!.id, r);
+    return sendAutoReply(bot, ctx.chat!.id, await auto.setup(ctx.chat!.id, w.address));
   });
 
   // ap:/aq:<address>:<days>:<lock> open the permission-length or lock list; ab: goes back.

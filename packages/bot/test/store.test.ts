@@ -73,6 +73,7 @@ describe("Store sign request kinds", () => {
     // An old database: a budget link stored as a restake is converted by the migration.
     const db = new DatabaseSync(file);
     db.exec("PRAGMA user_version = 7"); // before the kind migration
+    db.exec("DROP TABLE pending_auto"); // which came later
     db.prepare("INSERT INTO sign_requests (id, chat_id, address, summary, calls, created_at, expires_at, kind) VALUES (?, 1, '0x1', ?, '[]', 0, 1, 'restake')")
       .run("b".repeat(32), "Set the Auto mode ICNT budget to 5 ICNT");
     db.prepare("INSERT INTO sign_requests (id, chat_id, address, summary, calls, created_at, expires_at, kind) VALUES (?, 1, '0x1', 'Restake 1 ICNT', '[]', 0, 1, 'restake')").run("c".repeat(32));

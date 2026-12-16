@@ -62,13 +62,15 @@ export async function runScheduledRestakes(deps: ScheduleDeps): Promise<Schedule
       log(`automatic restake for ${w.address} failed: ${err instanceof Error ? err.message : String(err)}`);
       continue;
     }
-    if (attempt?.kind === "done" || attempt?.kind === "quiet") {
+    if (attempt && attempt.kind !== "fallback") {
       done();
       if (attempt.kind === "quiet") {
         result.skipped++;
         continue;
       }
-      result.automatic++;
+      // A notice (budget too low, still waiting, stopped) isn't a restake.
+      if (attempt.kind === "done") result.automatic++;
+      else result.skipped++;
       await deps.send(w.chatId, attempt.text).catch((err: unknown) => log(`message to chat ${w.chatId} failed: ${String(err)}`));
       continue;
     }
@@ -82,12 +84,22 @@ export async function runScheduledRestakes(deps: ScheduleDeps): Promise<Schedule
       log(`scheduled restake for ${w.address} failed: ${err instanceof Error ? err.message : String(err)}`);
       continue;
     }
+    if (p.kind === "sign") {
+      try {
+        await deps.sendProposal(w, why ? { ...p, text: `${why} Here it is to approve in your wallet instead.\n\n${p.text}` } : p);
+        done();
+        result.prepared++;
+      } catch (err) {
+        // Nobody got the link: withdraw it and leave the slot due, so the next poll tries again.
+        deps.store.withdrawSignRequest(p.requestId);
+        result.failed++;
+        log(`scheduled restake message to chat ${w.chatId} failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      continue;
+    }
     done();
     try {
-      if (p.kind === "sign") {
-        await deps.sendProposal(w, why ? { ...p, text: `${why} Here it is to approve in your wallet instead.\n\n${p.text}` } : p);
-        result.prepared++;
-      } else if (p.quiet && !why) {
+      if (p.quiet && !why) {
         result.skipped++;
       } else {
         await deps.send(w.chatId, [why, `⏰ Scheduled restake for ${escapeHtml(w.label ?? w.address)} skipped: ${p.text}`].filter(Boolean).join("\n"));

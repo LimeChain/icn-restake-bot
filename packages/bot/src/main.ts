@@ -14,8 +14,6 @@
  *                           /auto setup (file mode 600). It can only claim and restake within the
  *                           permission a wallet signs; it never holds the wallet's key.
  */
-import { createWalletClient, http } from "viem";
-import { base } from "viem/chains";
 import { createIcnClient, readWalletSnapshot } from "@icn-agent-toolkit/core";
 import { AutoService } from "./auto-service.ts";
 import { ensureHelper, loadHelper } from "./full-auto.ts";
@@ -28,6 +26,7 @@ import { chmodSync, existsSync, fchmodSync, fstatSync, statSync } from "node:fs"
 import path from "node:path";
 import { runScheduledRestakes } from "./schedule.ts";
 import { startSignServer } from "./sign-server.ts";
+import { helperTransactions, rawSender } from "./helper-transaction.ts";
 import { Store } from "./store.ts";
 
 // Error messages can carry the bot token (in Telegram API URLs) or an RPC key; never log them.
@@ -117,12 +116,15 @@ async function main(): Promise<void> {
     store, client, restake: service, signPort: cfg.signPort, log,
     helper: () => loadHelper(cfg.helperKeyPath),
     ensureHelper: () => ensureHelper(cfg.helperKeyPath),
-    sendTransaction: (helper, tx) =>
-      createWalletClient({ account: helper, chain: base, transport: http(cfg.rpcUrl || undefined) })
-        .sendTransaction({ to: tx.to, data: tx.data, gas: tx.gas, value: 0n }),
+    prepareTransaction: helperTransactions(cfg.rpcUrl),
+    sendRaw: rawSender(cfg.rpcUrl),
     notify: (chatId, html, o) => send(chatId, html, o),
   });
-  const bot = createBot({ token: cfg.token, store, read, allowedChatIds: cfg.allowedChatIds, log, restake: { service, client, auto } });
+  // Telegram keeps what was sent while the bot was off (for up to 24 hours). createBot lets only the
+  // stops among it run; scheduled restakes wait until those are handled (caughtUp).
+  const queued: { startedAt: number; lastQueuedUpdate?: number } = { startedAt: Math.floor(Date.now() / 1000) };
+  let caughtUp = false;
+  const bot = createBot({ token: cfg.token, store, read, allowedChatIds: cfg.allowedChatIds, log, queued, restake: { service, client, auto } });
   send = async (chatId: number, html: string, o?: { check?: string }) => {
     const reply_markup = o?.check
       ? { inline_keyboard: [[{ text: "🔄 Check if it's ready", callback_data: `ac:${o.check.slice(2).toLowerCase()}` }]] }
@@ -175,11 +177,12 @@ async function main(): Promise<void> {
     if (running) return; // never overlap cycles
     running = true;
     try {
+      if (locked) await auto.reconcile();
       const r = await runCycle({ store, read, send, log });
       if (locked) await auto.announceGas().catch((err: unknown) => log(`gas check: ${errorText(err).split("\n")[0]}`));
       if (locked) await auto.checkAllowances().catch((err: unknown) => log(`allowance check: ${errorText(err).split("\n")[0]}`));
       log(`cycle: ${r.addressesRead} read, ${r.readFailures} failed, ${r.alertsSent} alerts, ${r.digestsSent} digests`);
-      const s = !locked ? { due: 0, automatic: 0, prepared: 0, skipped: 0, failed: 0 } : await runScheduledRestakes({
+      const s = !locked || !caughtUp ? { due: 0, automatic: 0, prepared: 0, skipped: 0, failed: 0 } : await runScheduledRestakes({
         store, send, log,
         propose: (chatId, address) => service.propose(chatId, address, true),
         auto: (chatId, address) => auto.run(chatId, address),
@@ -217,9 +220,35 @@ async function main(): Promise<void> {
     }
   }
   await registerCommands(bot).catch((err: unknown) => log(`couldn't update the command menu: ${errorText(err).split("\n")[0]}`));
+  let dropQueue = false;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      // No offset: this reads without marking anything as handled, so polling still gets it all.
+      queued.lastQueuedUpdate = (await bot.api.getUpdates({ timeout: 0, limit: 100 })).at(-1)?.update_id;
+      break;
+    } catch (err) {
+      if (attempt >= 3) {
+        // Fall back to the old behaviour rather than run schedules ahead of an unread stop.
+        dropQueue = true;
+        log(`couldn't read messages sent while the bot was off (${errorText(err).split("\n")[0]}); they're dropped`);
+        break;
+      }
+      await sleep(5_000);
+    }
+  }
+  caughtUp = dropQueue || queued.lastQueuedUpdate === undefined;
+  bot.api.config.use(async (prev, method, payload, signal) => {
+    // Polling asks past the last queued update only after handling it.
+    const offset = method === "getUpdates" ? (payload as { offset?: number }).offset : undefined;
+    if (!caughtUp && offset !== undefined && queued.lastQueuedUpdate !== undefined && offset > queued.lastQueuedUpdate) {
+      caughtUp = true;
+      void tick();
+    }
+    return prev(method, payload, signal);
+  });
   void tick();
   log(`bot starting; checking every ${cfg.pollMs / 60_000} min${cfg.allowedChatIds.size ? `, limited to ${cfg.allowedChatIds.size} chat(s)` : ""}`);
-  await bot.start({ drop_pending_updates: true });
+  await bot.start({ drop_pending_updates: dropQueue });
 }
 
 main().catch((err: unknown) => {

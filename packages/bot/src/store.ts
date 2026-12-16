@@ -136,7 +136,32 @@ const MIGRATIONS = [
      FROM sign_requests;
    DROP TABLE sign_requests;
    ALTER TABLE sign_requests_new RENAME TO sign_requests;`,
+  // 9: Auto mode sends, written before they go out, so a restart or a slow receipt can't lose one.
+  // raw is the signed transaction, kept so a dropped one can be sent again unchanged.
+  `CREATE TABLE pending_auto (
+     address TEXT PRIMARY KEY COLLATE NOCASE,
+     chat_id INTEGER NOT NULL,
+     hash TEXT NOT NULL UNIQUE,
+     raw TEXT NOT NULL,
+     helper TEXT NOT NULL,
+     nonce INTEGER NOT NULL,
+     grant_id INTEGER NOT NULL,
+     nodes TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   );`,
 ];
+
+export interface PendingAuto {
+  address: string;
+  chatId: number;
+  hash: `0x${string}`;
+  raw: `0x${string}`;
+  helper: `0x${string}`;
+  nonce: number;
+  grantId: number;
+  nodes: bigint[];
+  createdAt: number;
+}
 
 interface ChatRow {
   chat_id: number;
@@ -387,6 +412,62 @@ export class Store {
       .prepare("SELECT 1 FROM sign_requests WHERE id <> ? AND tx_hashes IS NOT NULL AND instr(lower(tx_hashes), lower(?)) > 0 LIMIT 1")
       .get(requestId, hash);
     return row !== undefined;
+  }
+
+  /** Withdraws a link nobody received (the message to Telegram failed), so the next poll can retry. */
+  withdrawSignRequest(id: string): void {
+    this.db.prepare("UPDATE sign_requests SET status = 'failed' WHERE id = ? AND status = 'open'").run(id);
+  }
+
+  // --- Auto mode sends waiting for a receipt ----------------------------------------------------
+
+  pendingAuto(): PendingAuto[] {
+    const rows = this.db.prepare("SELECT * FROM pending_auto ORDER BY created_at").all() as unknown as {
+      address: string; chat_id: number; hash: `0x${string}`; raw: `0x${string}`; helper: `0x${string}`;
+      nonce: number; grant_id: number; nodes: string; created_at: number }[];
+    return rows.map((r) => ({
+      address: r.address, chatId: Number(r.chat_id), hash: r.hash, raw: r.raw, helper: r.helper, nonce: Number(r.nonce),
+      grantId: Number(r.grant_id), nodes: r.nodes ? r.nodes.split(",").map(BigInt) : [], createdAt: Number(r.created_at),
+    }));
+  }
+
+  pendingAutoFor(address: string): PendingAuto | undefined {
+    return this.pendingAuto().find((p) => p.address.toLowerCase() === address.toLowerCase());
+  }
+
+  /** Written before the transaction goes out. Fails if this wallet already has one waiting. */
+  recordAutoSend(p: Omit<PendingAuto, "createdAt">, now = nowSeconds()): void {
+    this.db
+      .prepare("INSERT INTO pending_auto (address, chat_id, hash, raw, helper, nonce, grant_id, nodes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(p.address, p.chatId, p.hash, p.raw, p.helper, p.nonce, p.grantId, p.nodes.join(","), now);
+  }
+
+  /** Drops a send that never left (the network refused it before it went anywhere). */
+  dropAutoSend(hash: string): void {
+    this.db.prepare("DELETE FROM pending_auto WHERE hash = ?").run(hash);
+  }
+
+  /**
+   * Closes a send once its outcome is known: the log entry, the node turn (only on success) and an
+   * optional pause go in together. Returns false if it was already closed (by another check).
+   */
+  settleAutoSend(hash: string, o: { success: boolean; detail: string; gasUsed?: bigint; pause?: boolean }): boolean {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.db.prepare("DELETE FROM pending_auto WHERE hash = ? RETURNING chat_id, address").get(hash) as
+        { chat_id: number; address: string } | undefined;
+      if (row) {
+        const chatId = Number(row.chat_id);
+        if (o.pause) this.setPaused(chatId, true);
+        if (o.success) this.countRestake(chatId, row.address);
+        this.logAction({ chatId, address: row.address, kind: o.success ? "auto-restake" : "auto-restake-failed", detail: o.detail, txHash: hash, gasUsed: o.gasUsed });
+      }
+      this.db.exec("COMMIT");
+      return row !== undefined;
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
   }
 
   updateSignRequest(id: string, status: Exclude<SignRequestStatus, "open">, txHashes?: string[]): boolean {

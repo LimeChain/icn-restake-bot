@@ -185,3 +185,20 @@ describe("nextScheduledRun", () => {
     expect(nextScheduledRun({ frequency: "off", hour: 8 }, MON_9)).toBeUndefined();
   });
 });
+
+describe("a scheduled link that doesn't reach Telegram", () => {
+  it("is withdrawn, and the next poll tries again", async () => {
+    const store = setup();
+    let n = 0;
+    const d = deps(store, async () => {
+      const id = `${++n}`.repeat(32);
+      store.createSignRequest({ id, chatId: 1, address: A, summary: "Restake 22 ICNT", calls: [], createdAt: MON_9, expiresAt: MON_9 + DAY });
+      return { ...sign, requestId: id };
+    });
+    d.sendProposal.mockRejectedValueOnce(new Error("Telegram is down"));
+    expect(await runScheduledRestakes(d)).toMatchObject({ due: 1, failed: 1, prepared: 0 });
+    expect(store.getSignRequest("1".repeat(32))!.status).toBe("failed");
+    expect(await runScheduledRestakes(d)).toMatchObject({ due: 1, prepared: 1 });
+    expect(await runScheduledRestakes(d)).toMatchObject({ due: 0 }); // that slot is done
+  });
+});

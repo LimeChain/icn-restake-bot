@@ -190,10 +190,24 @@ export interface AutoRunDeps {
   sendTransaction: (tx: { to: Address; data: Hex; gas: bigint }) => Promise<Hex>;
 }
 
+export function plannedNodes(plan: RestakePlan): bigint[] {
+  return plan.allocations.filter((a) => a.linkAmount + a.icntAmount > 0n).map((a) => a.nodeId);
+}
+
+// A successful receipt alone does not establish that the planned stake happened.
+export function confirmedStakes(receipt: Pick<Awaited<ReturnType<IcnClient["getTransactionReceipt"]>>, "logs">,
+  owner: string, nodes: bigint[]): NewStake[] | undefined {
+  const stakes = stakesFromLogs(receipt.logs ?? [], owner);
+  if (!stakes.length || stakes.some((s) => s.amount <= 0n)) return undefined;
+  if (nodes.length && (nodes.some((id) => !stakes.some((s) => s.nodeId === id)) ||
+      stakes.some((s) => !nodes.includes(s.nodeId)))) return undefined;
+  return stakes;
+}
+
 export type AutoRunResult =
   | { ok: true; txHash: Hex; stakes: NewStake[]; gasUsed?: bigint }
-  /** sent: a transaction went out (and failed); otherwise nothing was sent. */
-  | { ok: false; problem: string; sent?: Hex };
+  /** A broadcast without a receipt is unresolved, never a confirmed failure. */
+  | { ok: false; problem: string; sent?: Hex; pending?: boolean; review?: boolean };
 
 /**
  * Checks, simulates and sends one restake through the permission. Sends nothing unless every check
@@ -228,12 +242,17 @@ export async function runAutoRestake(deps: AutoRunDeps, grant: AutoGrant, plan: 
   const txHash = await deps.sendTransaction({ to: tx.to, data: tx.data, gas });
   let receipt;
   try {
-    receipt = await deps.client.waitForTransactionReceipt({ hash: txHash, timeout: 180_000 });
+    receipt = await deps.client.waitForTransactionReceipt({ hash: txHash, timeout: 180_000, checkReplacement: false });
   } catch {
-    return { ok: false, problem: "the transaction wasn't confirmed on Base within 3 minutes", sent: txHash };
+    return { ok: false, problem: "waiting for a receipt on Base", sent: txHash, pending: true };
+  }
+  if (receipt.transactionHash !== txHash) {
+    return { ok: false, problem: "the receipt is for another transaction", sent: txHash, pending: true };
   }
   if (receipt.status !== "success") return { ok: false, problem: "the transaction failed on chain", sent: txHash };
-  return { ok: true, txHash, stakes: stakesFromLogs(receipt.logs ?? [], owner), gasUsed: receipt.gasUsed };
+  const stakes = confirmedStakes(receipt, owner, plannedNodes(plan));
+  if (!stakes) return { ok: false, problem: "expected stake events missing or inconsistent", sent: txHash, review: true };
+  return { ok: true, txHash, stakes, gasUsed: receipt.gasUsed };
 }
 
 /**

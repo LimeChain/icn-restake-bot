@@ -190,6 +190,7 @@ async function approve() {
   $("switch").disabled = true;
   const calls = request.calls.map((c) => ({ to: c.to, data: c.data, value: "0x0" }));
   const hashes = [];
+  let batchSubmitted = false;
   try {
     if (await supportsBatch(eth)) {
       await requireBase(eth, name);
@@ -198,6 +199,7 @@ async function approve() {
         method: "wallet_sendCalls",
         params: [{ version: "2.0.0", chainId: BASE_CHAIN_HEX, from: account, atomicRequired: true, calls }],
       });
+      batchSubmitted = true;
       setStatus("Sent. Waiting for Base to confirm…");
       for (let i = 0; i < 150; i++) {
         const st = await eth.request({ method: "wallet_getCallsStatus", params: [sent.id] });
@@ -222,23 +224,31 @@ async function approve() {
       }
     }
   } catch (err) {
-    if (hashes.length > 0) await report(hashes);
+    if (hashes.length > 0 || batchSubmitted) {
+      // Never replay earlier steps after a partial send or an unresolved wallet batch.
+      if (hashes.length > 0) await report(hashes);
+      return setStatus("Some steps may already have gone through. Check your wallet history before requesting a new link. " +
+        (err && err.message ? err.message : ""), "bad");
+    }
     $("approve").disabled = false;
     $("switch").disabled = false;
     return setStatus(err && err.message ? err.message : `${name} didn't send the transaction.`, "bad");
   }
-  await report(hashes);
+  if (!(await report(hashes))) {
+    return setStatus("Your wallet sent the transactions, but the bot did not acknowledge them. Check your wallet history before requesting a new link.", "bad");
+  }
   setStatus("Done. The bot will confirm in Telegram. You can close this tab.", "ok");
   $("approve").hidden = true;
   $("switch").hidden = true;
 }
 
 async function report(hashes) {
-  await fetch(`/api/requests/${encodeURIComponent(id)}/sent`, {
+  const response = await fetch(`/api/requests/${encodeURIComponent(id)}/sent`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ txHashes: hashes }),
-  }).catch(() => {});
+  }).catch(() => undefined);
+  return response?.ok === true;
 }
 
 $("switch").addEventListener("click", switchWallet);
