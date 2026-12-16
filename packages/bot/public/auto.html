@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ICN Restake Bot · Set up Auto mode (beta)</title>
+  <link rel="stylesheet" href="/sign.css">
+  <script src="/auto.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Set up Auto mode (beta)</h1>
+    <p class="muted">Sign one permission so your ICN Restake Bot can restake for you. Nothing is signed until you approve it in your wallet. Auto mode is in beta: it is new and not yet widely used with real wallets, so start with a short permission.</p>
+    <section id="request" hidden>
+      <p id="summary" class="summary"></p>
+      <dl>
+        <dt>Wallet</dt><dd id="wallet" class="mono"></dd>
+        <dt>Bot's gas account (helper key)</dt><dd id="helper" class="mono"></dd>
+        <dt>Network</dt><dd>Base</dd>
+        <dt>Permission ends</dt><dd id="until"></dd>
+        <dt>Link valid until</dt><dd id="expires"></dd>
+      </dl>
+      <details class="explain">
+        <summary>Why a helper key, and not my wallet?</summary>
+        <p>Every transaction on Base must be signed by the key of the account that sends it. To send from your wallet on its own, the bot would need your wallet's private key (your seed phrase). It never asks for that: whoever holds it controls everything, with no limits.</p>
+        <p>Your wallet is a MetaMask smart account, so it can accept actions started by someone else, as long as they carry a permission you signed. So the work is split:</p>
+        <ul>
+          <li><b>You sign one permission, once</b>, on this page. It's a message, not a transaction.</li>
+          <li><b>The helper key starts each restake</b> and pays its gas. Base checks your permission and every rule below, then <b>your wallet</b> does the claim and the stake.</li>
+        </ul>
+        <p>Your rewards and new stakes stay in your wallet. Nothing goes to the helper address except a little ETH for gas. On Basescan the transaction is <i>from</i> the helper, and the stakes belong to your address.</p>
+        <p>It works like a direct debit: you sign the mandate once, the bank carries out each payment from your account, and it can't change the payee. If the helper key leaked, then for as long as the permission lasts someone could restake your rewards, and stake ICNT in your wallet (up to your ICNT budget), on your own nodes and lock. Nothing could leave your wallet, but what they stake stays locked until its lock ends. The README's Auto mode section has the full list.</p>
+      </details>
+      <h2>The helper key can only</h2>
+      <ul>
+        <li>claim your ICN rewards (they stay in your wallet or go straight into a stake)</li>
+        <li>stake them on <span id="nodes"></span>, locked <span id="lock"></span></li>
+      </ul>
+      <h2>It can't</h2>
+      <ul>
+        <li>move tokens or ETH out of your wallet</li>
+        <li>call anything except ICN's claim and stake functions</li>
+        <li>choose other nodes or another lock, or act after the end date</li>
+        <li id="budget-rule">stake more of your wallet's ICNT than your ICNT budget<span id="budget-amount"></span> (setup lowers a larger allowance to it, and Auto mode doesn't run while the allowance is higher)</li>
+      </ul>
+      <p id="budget-warning" class="bad" hidden>⚠️ This link was made before the bot lowered unlimited approvals, so it has no ICNT budget limit, and Auto mode won't run with it while your wallet's approval is unlimited. Send /auto setup in Telegram for a new link that lowers it.</p>
+      <p class="muted">Base checks these rules on every transaction (MetaMask's audited Delegation Framework). Turn it off any time with /auto revoke in Telegram.</p>
+
+      <h2 id="sign-heading">1. Sign the permission</h2>
+      <p class="muted" id="sign-text">Use Rabby or Brave Wallet, with the same account. MetaMask refuses this kind of permission on purpose. Other wallets in this browser are listed too, but haven't been tried with Auto mode.</p>
+      <div class="before" id="before">
+        <h2>Before you connect</h2>
+        <ul>
+          <li>This page runs on your own computer. Check that the address bar shows exactly <span class="mono">127.0.0.1</span>, then a colon and the port (<span class="mono">8787</span> unless you changed it), then a slash. An address like <span class="mono">127.0.0.1.example.com</span> is a different site: close it.</li>
+          <li>Your wallet doesn't know this page, so it may say the site is unlisted or has very low popularity. That is expected for a page on your own computer.</li>
+          <li>Connect the wallet that holds <span id="before-address" class="mono">this address</span>. The page then switches it to Base.</li>
+          <li>If nothing happens for 10 seconds, click the wallet's icon in the browser toolbar. The request is often waiting there.</li>
+        </ul>
+      </div>
+      <div id="wallets" class="actions"></div>
+
+      <div id="budget-step" hidden>
+        <h2 id="budget-heading">2. Set the ICNT budget</h2>
+        <p id="budget-text"></p>
+        <p id="simulation"></p>
+        <div class="actions"><button id="budget" type="button">Send in wallet</button></div>
+      </div>
+
+      <div id="gas-step" hidden>
+        <h2 id="gas-heading">3. Send gas to the bot's gas account</h2>
+        <p id="gas-intro">Auto mode can't run until this is done. The bot's gas account needs about <b id="gas-amount">0.0005</b> ETH <b>on Base</b>. It only pays the network fee for each restake; your tokens never go there.</p>
+        <p id="gas-send-text">The button prepares the transfer for you: it switches your wallet to Base, then asks you to approve sending the ETH. Check that your wallet shows <b>Base</b> before you approve.</p>
+        <div id="gas-wallets" class="actions"></div>
+        <p id="gas-status"></p>
+        <details class="gas-manual">
+          <summary>Send it yourself instead</summary>
+          <p>From any wallet, on the <b>Base</b> network only (not Ethereum), send ETH, never ICNT, to:</p>
+          <p class="mono" id="gas-address"></p>
+          <div class="actions"><button id="gas-copy" type="button" class="secondary">Copy address</button></div>
+        </details>
+      </div>
+    </section>
+    <p id="status" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,28 @@
+node_modules/
+dist/
+.env
+*.sqlite
+data/
+*.log
+
+# Keys and local state: never commit
+*.key
+*.pem
+.env.*
+!.env.example
+*.sqlite-*
+*.tmp.ts
+.DS_Store
+coverage/
+
+# Internal working notes: kept locally, not published
+docs/agent-design.md
+docs/testing-auto-mode.md
+docs/testing-agent-signer.md
+docs/audits/
+
+# AI agent tools and the landing page: kept locally, not in this repo (Telegram bot only)
+packages/agent/
+packages/signer/
+scripts/simulate-signer-auto.ts
+site/

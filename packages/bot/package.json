@@ -1,0 +1,15 @@
+{
+  "name": "@icn-agent-toolkit/bot",
+  "private": true,
+  "license": "MIT",
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@icn-agent-toolkit/core": "*",
+    "grammy": "^1.48.0",
+    "@icn-agent-toolkit/restaker": "*"
+  }
+}

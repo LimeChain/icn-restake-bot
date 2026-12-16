@@ -1,0 +1,33 @@
+{
+  "name": "icn-restake-bot",
+  "private": true,
+  "license": "MIT",
+  "version": "0.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "fetch-abis": "tsx scripts/fetch-abis.ts",
+    "verify-addresses": "node --env-file-if-exists=.env --import tsx scripts/verify-addresses.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "reward-params": "node --env-file-if-exists=.env --import tsx scripts/read-reward-params.ts",
+    "simulate-smart-wallet": "node --env-file-if-exists=.env --import tsx scripts/simulate-smart-wallet.ts",
+    "bot": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning --import tsx packages/bot/src/main.ts",
+    "status": "node --env-file-if-exists=.env --import tsx scripts/status.ts",
+    "test": "NODE_OPTIONS=--disable-warning=ExperimentalWarning vitest run",
+    "simulate-auto-mode": "node --env-file-if-exists=.env --import tsx scripts/simulate-auto-mode.ts"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "dependencies": {
+    "viem": "^2.58.10"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
