@@ -24,7 +24,7 @@ import { RestakeService, renderDone, scheduledHeading } from "./restake.ts";
 import { inspect } from "node:util";
 import { chmodSync, existsSync, fchmodSync, fstatSync, statSync } from "node:fs";
 import path from "node:path";
-import { runScheduledRestakes } from "./schedule.ts";
+import { runScheduledRestakes, type LinkRetry } from "./schedule.ts";
 import { startSignServer } from "./sign-server.ts";
 import { helperTransactions, rawSender } from "./helper-transaction.ts";
 import { Store } from "./store.ts";
@@ -172,6 +172,7 @@ async function main(): Promise<void> {
     },
   });
 
+  const linkRetries = new Map<string, LinkRetry>();
   let running = false;
   const tick = async () => {
     if (running) return; // never overlap cycles
@@ -183,7 +184,7 @@ async function main(): Promise<void> {
       if (locked) await auto.checkAllowances().catch((err: unknown) => log(`allowance check: ${errorText(err).split("\n")[0]}`));
       log(`cycle: ${r.addressesRead} read, ${r.readFailures} failed, ${r.alertsSent} alerts, ${r.digestsSent} digests`);
       const s = !locked || !caughtUp ? { due: 0, automatic: 0, prepared: 0, skipped: 0, failed: 0 } : await runScheduledRestakes({
-        store, send, log,
+        store, send, log, retries: linkRetries,
         propose: (chatId, address) => service.propose(chatId, address, true),
         auto: (chatId, address) => auto.run(chatId, address),
         sendProposal: (w, p) => sendSignProposal(bot, w.chatId, w.address, p, scheduledHeading(w.label ?? w.address, w.frequency)),
@@ -220,31 +221,39 @@ async function main(): Promise<void> {
     }
   }
   await registerCommands(bot).catch((err: unknown) => log(`couldn't update the command menu: ${errorText(err).split("\n")[0]}`));
+  // What came in while the bot was off. Like bot.init above, wait for Telegram rather than skip it.
   let dropQueue = false;
   for (let attempt = 1; ; attempt++) {
     try {
       // No offset: this reads without marking anything as handled, so polling still gets it all.
+      // Of a longer queue only the first 100 come back; later messages are still caught by their date.
       queued.lastQueuedUpdate = (await bot.api.getUpdates({ timeout: 0, limit: 100 })).at(-1)?.update_id;
       break;
     } catch (err) {
-      if (attempt >= 3) {
-        // Fall back to the old behaviour rather than run schedules ahead of an unread stop.
+      if (attempt >= 6) {
+        // Telegram answered bot.init but not this. Polling drops the queue; scheduled restakes still
+        // wait for polling to start (below), and the log says a stop may need sending again.
         dropQueue = true;
-        log(`couldn't read messages sent while the bot was off (${errorText(err).split("\n")[0]}); they're dropped`);
+        log(`couldn't read messages sent while the bot was off (${errorText(err).split("\n")[0]}); they're dropped, so a stop sent meanwhile must be sent again`);
         break;
       }
-      await sleep(5_000);
+      await sleep(20_000);
     }
   }
-  caughtUp = dropQueue || queued.lastQueuedUpdate === undefined;
+  caughtUp = queued.lastQueuedUpdate === undefined && !dropQueue;
+  // Scheduled restakes wait until the whole queue is handled: polling returned a batch smaller than
+  // its limit (so nothing older is left), and grammY asks again only after handling that batch.
+  let drained = false;
   bot.api.config.use(async (prev, method, payload, signal) => {
-    // Polling asks past the last queued update only after handling it.
-    const offset = method === "getUpdates" ? (payload as { offset?: number }).offset : undefined;
-    if (!caughtUp && offset !== undefined && queued.lastQueuedUpdate !== undefined && offset > queued.lastQueuedUpdate) {
+    if (method !== "getUpdates") return prev(method, payload, signal);
+    if (!caughtUp && drained) {
       caughtUp = true;
       void tick();
     }
-    return prev(method, payload, signal);
+    const response = await prev(method, payload, signal);
+    const limit = (payload as { limit?: number }).limit ?? 100;
+    if (response.ok && (response.result as unknown[]).length < limit) drained = true;
+    return response;
   });
   void tick();
   log(`bot starting; checking every ${cfg.pollMs / 60_000} min${cfg.allowedChatIds.size ? `, limited to ${cfg.allowedChatIds.size} chat(s)` : ""}`);

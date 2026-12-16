@@ -343,6 +343,27 @@ describe("AutoService", () => {
     expect(store.pendingAuto()).toHaveLength(0);
   });
 
+  it("keeps a send when the lookup after a failed broadcast fails too", async () => {
+    const { store } = await storeWithGrant();
+    const client = Object.assign(pendingClient(), { getTransaction: vi.fn(async () => { throw new Error("timeout"); }) });
+    const { auto, restake } = service(store, client, {
+      prepareTransaction: async () => ({ nonce: 7, hash: HASH, raw: "0x02", broadcast: async () => { throw new Error("timeout"); } }),
+    });
+    vi.mocked(restake.read).mockResolvedValue(makeSnapshot({ address: owner.address }));
+    expect(await auto.run(1, owner.address)).toMatchObject({ kind: "notice" });
+    expect(store.pendingAutoFor(owner.address)?.hash).toBe(HASH);
+  });
+
+  it("holds every wallet's Auto run while a send from the gas account is open", async () => {
+    const { store, grantId } = await storeWithGrant();
+    const other = privateKeyToAccount(generatePrivateKey());
+    store.recordAutoSend({ address: other.address, chatId: 1, hash: HASH, raw: "0x02", helper: helper.address, nonce: 7, grantId, nodes: [8n] });
+    const prepareTransaction = vi.fn();
+    const { auto } = service(store, fakeClient(), { prepareTransaction });
+    expect(await auto.run(1, owner.address)).toMatchObject({ kind: "notice", text: expect.stringContaining("another wallet") });
+    expect(prepareTransaction).not.toHaveBeenCalled();
+  });
+
   it("keeps waiting on a send the network may have, even if sending reported an error", async () => {
     const { store } = await storeWithGrant();
     const { auto, restake } = service(store, pendingClient({ known: true }), {

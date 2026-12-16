@@ -29,6 +29,28 @@ export interface ScheduleDeps {
   auto?: (chatId: number, address: string) => Promise<AutoAttempt | undefined>;
   now?: () => number;
   log?: (message: string) => void;
+  /**
+   * Links that didn't reach Telegram, kept between polls (main makes one Map for the bot's life).
+   * A retry waits longer each time, skips Auto mode (it already ran), and stops after a few tries.
+   */
+  retries?: Map<string, LinkRetry>;
+}
+
+export interface LinkRetry {
+  attempts: number;
+  nextAt: number;
+  /** Why Auto mode couldn't restake, from the first try. */
+  why?: string;
+}
+
+/** Tries for a scheduled link that doesn't reach Telegram, before the slot is given up. */
+export const MAX_LINK_TRIES = 5;
+const retryDelay = (attempts: number) => Math.min(3600, 300 * 2 ** (attempts - 1)); // 5, 10, 20, 40 min
+
+/** Telegram refused the message for good (bot blocked, chat gone, bad request): retrying won't help. */
+function permanent(err: unknown): boolean {
+  const code = (err as { error_code?: unknown } | null)?.error_code;
+  return code === 400 || code === 403;
 }
 
 export interface ScheduleResult {
@@ -47,8 +69,14 @@ export async function runScheduledRestakes(deps: ScheduleDeps): Promise<Schedule
 
   for (const w of deps.store.scheduledRestakes()) {
     if (!isScheduledRestakeDue(w, now)) continue;
+    const key = `${w.chatId}:${w.address.toLowerCase()}`;
+    const retry = deps.retries?.get(key);
+    if (retry && now < retry.nextAt) continue; // waiting to try the link again
     result.due++;
-    const done = () => deps.store.markScheduledRun(w.chatId, w.address, now);
+    const done = () => {
+      deps.retries?.delete(key);
+      deps.store.markScheduledRun(w.chatId, w.address, now);
+    };
     if (w.paused || deps.store.hasOpenSignRequest(w.chatId, w.address, now)) {
       done(); // paused, or the last one is still waiting: skip this slot
       result.skipped++;
@@ -56,7 +84,8 @@ export async function runScheduledRestakes(deps: ScheduleDeps): Promise<Schedule
     }
     let attempt: AutoAttempt | undefined;
     try {
-      attempt = await deps.auto?.(w.chatId, w.address);
+      // A retry only resends the link: Auto mode already ran (and may have sent a transaction).
+      attempt = retry ? (retry.why === undefined ? undefined : { kind: "fallback", reason: retry.why }) : await deps.auto?.(w.chatId, w.address);
     } catch (err) {
       result.failed++; // retried at the next poll
       log(`automatic restake for ${w.address} failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -90,9 +119,12 @@ export async function runScheduledRestakes(deps: ScheduleDeps): Promise<Schedule
         done();
         result.prepared++;
       } catch (err) {
-        // Nobody got the link: withdraw it and leave the slot due, so the next poll tries again.
+        // Nobody got the link: withdraw it. Try again later, a few times, unless Telegram refused it for good.
         deps.store.withdrawSignRequest(p.requestId);
         result.failed++;
+        const attempts = (retry?.attempts ?? 0) + 1;
+        if (!deps.retries || permanent(err) || attempts >= MAX_LINK_TRIES) done();
+        else deps.retries.set(key, { attempts, nextAt: now + retryDelay(attempts), why: attempt?.kind === "fallback" ? attempt.reason : undefined });
         log(`scheduled restake message to chat ${w.chatId} failed: ${err instanceof Error ? err.message : String(err)}`);
       }
       continue;

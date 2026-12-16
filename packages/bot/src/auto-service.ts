@@ -198,7 +198,8 @@ export class AutoService {
     const client = this.d.client;
     const block = await client.getBlock({ blockTag: "finalized" });
     const used = await client.getTransactionCount({ address: p.helper, blockNumber: block.number });
-    // Only this bot sends from the gas account, so another transaction in this place is unexpected.
+    // Only this bot sends from the gas account, and it holds every Auto run while a send is open,
+    // so another transaction in this place is unexpected.
     if (used > p.nonce) return { reason: "another transaction from the bot's gas account took its place", pause: true };
     const grant = this.d.store.getGrant(p.grantId);
     if (grant && block.timestamp > BigInt(grant.validUntil)) return { reason: "the permission ended before it confirmed", pause: false };
@@ -218,6 +219,13 @@ export class AutoService {
     return undefined;
   }
 
+  /** An open Auto send that blocks a new one: this wallet's, or any from the same gas account. */
+  private openSend(address: string): PendingAuto | undefined {
+    const helper = this.d.helper()?.address.toLowerCase();
+    return this.d.store.pendingAutoFor(address)
+      ?? this.d.store.pendingAuto().find((p) => helper === undefined || p.helper.toLowerCase() === helper);
+  }
+
   private running: Promise<void> = Promise.resolve();
   /** Sends a run is still waiting on, so reconcile() leaves them to it. */
   private readonly waiting = new Set<Hex>();
@@ -227,10 +235,13 @@ export class AutoService {
     const store = this.d.store;
     const grant = store.activeGrant(chatId, address, now);
     if (!grant) return undefined;
-    // One Auto send per wallet at a time. One-tap restakes aren't held back: the wallet signs those.
-    const pending = store.pendingAutoFor(address);
+    // One open Auto send at a time for the whole gas account. Every wallet's Auto restake uses the
+    // same helper key, so a second send would take the next nonce and could stall behind, or take
+    // the place of, the open one. One-tap restakes aren't held back: the wallet signs those.
+    const pending = this.openSend(address);
     if (pending) {
-      return { kind: "notice", text: `⏳ Auto mode is still waiting for its last restake to confirm on Base (${txLink(pending.hash)}), so it didn't start another. It checks again on every poll.` };
+      const whose = pending.address.toLowerCase() === address.toLowerCase() ? "its last restake" : "an earlier restake for another wallet";
+      return { kind: "notice", text: `⏳ Auto mode is still waiting for ${whose} to confirm on Base (${txLink(pending.hash)}), so it didn't start another. It checks again on every poll.` };
     }
     const fallback = (reason: string): AutoAttempt => ({ kind: "fallback", reason });
     const helper = this.d.helper();
@@ -273,7 +284,7 @@ export class AutoService {
           const prepared = await this.d.prepareTransaction(helper, tx);
           // Last look before sending: a /pause or /auto revoke may have come in during the checks.
           // Nothing is awaited between here and the journal entry.
-          if (store.getChat(chatId)?.paused || store.activeGrant(chatId, address, this.now())?.id !== grant.id || store.pendingAutoFor(address)) {
+          if (store.getChat(chatId)?.paused || store.activeGrant(chatId, address, this.now())?.id !== grant.id || this.openSend(address)) {
             stopped = true;
             throw new Error("stopped before sending");
           }
@@ -284,7 +295,9 @@ export class AutoService {
             await prepared.broadcast();
           } catch (err) {
             // The RPC may have passed it on and then failed. Only forget it if no node knows it.
-            const known = await this.d.client.getTransaction({ hash: prepared.hash }).then(() => true, () => false);
+            // Only a definite "not found" counts as unknown; a failed lookup keeps the entry for reconcile().
+            const known = await this.d.client.getTransaction({ hash: prepared.hash }).then(() => true,
+              (lookup: unknown) => !(lookup instanceof TransactionNotFoundError));
             if (!known) {
               store.dropAutoSend(prepared.hash);
               sent = undefined;

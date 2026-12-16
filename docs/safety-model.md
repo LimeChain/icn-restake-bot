@@ -223,7 +223,7 @@ The bot (packages/bot: full-auto.ts, auto-service.ts, public/auto.*) now does th
   sending it checks once more that the chat isn't paused and the grant is still the active one, saves
   the hash and signed bytes, and only then broadcasts. Only a receipt for that exact hash, with the
   owner's stake events on the planned nodes, counts. Without a receipt the send stays open across
-  restarts and blocks the next Auto run for that wallet; it is re-broadcast if dropped, and closed
+  restarts and blocks every Auto run from the same gas account; it is re-broadcast if dropped, and closed
   without counting after a day or once finalized Base state shows it can't land (nonce used, grant
   ended or disabled; a used nonce also pauses the chat). One-tap restakes while Auto mode is on use
   `keep-budget`, so they don't shrink the budget.

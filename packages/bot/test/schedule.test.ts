@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderFrequencyPicker, renderLockPicker, renderSchedule, renderScheduleSet, scheduleLabel, scheduledHeading, type Proposal } from "../src/restake.ts";
-import { runScheduledRestakes } from "../src/schedule.ts";
+import { MAX_LINK_TRIES, runScheduledRestakes } from "../src/schedule.ts";
 import { Store, isScheduledRestakeDue, nextScheduledRun } from "../src/store.ts";
 
 const A = "0x1111111111111111111111111111111111111111";
@@ -187,18 +187,42 @@ describe("nextScheduledRun", () => {
 });
 
 describe("a scheduled link that doesn't reach Telegram", () => {
-  it("is withdrawn, and the next poll tries again", async () => {
+  function linkSetup() {
     const store = setup();
     let n = 0;
-    const d = deps(store, async () => {
-      const id = `${++n}`.repeat(32);
+    const retries = new Map();
+    const auto = vi.fn(async () => ({ kind: "fallback" as const, reason: "the test run failed" }));
+    const d = { ...deps(store, async () => {
+      const id = `${(++n) % 10}`.repeat(32);
       store.createSignRequest({ id, chatId: 1, address: A, summary: "Restake 22 ICNT", calls: [], createdAt: MON_9, expiresAt: MON_9 + DAY });
       return { ...sign, requestId: id };
-    });
+    }), retries, auto };
+    return { store, d, auto, retries };
+  }
+
+  it("is withdrawn and tried again later, without running Auto mode again", async () => {
+    const { store, d, auto } = linkSetup();
     d.sendProposal.mockRejectedValueOnce(new Error("Telegram is down"));
     expect(await runScheduledRestakes(d)).toMatchObject({ due: 1, failed: 1, prepared: 0 });
     expect(store.getSignRequest("1".repeat(32))!.status).toBe("failed");
-    expect(await runScheduledRestakes(d)).toMatchObject({ due: 1, prepared: 1 });
-    expect(await runScheduledRestakes(d)).toMatchObject({ due: 0 }); // that slot is done
+    expect(await runScheduledRestakes({ ...d, now: () => MON_9 + 60 })).toMatchObject({ due: 0 }); // waits 5 minutes
+    expect(await runScheduledRestakes({ ...d, now: () => MON_9 + 300 })).toMatchObject({ due: 1, prepared: 1 });
+    expect(auto).toHaveBeenCalledOnce(); // the retry only resends the link
+    expect((d.sendProposal.mock.calls as unknown as [unknown, { text: string }][])[1]![1].text).toMatch(/couldn't restake on its own: the test run failed/);
+    expect(await runScheduledRestakes({ ...d, now: () => MON_9 + 400 })).toMatchObject({ due: 0 }); // that slot is done
+  });
+
+  it("gives the slot up when Telegram refuses for good, or after a few tries", async () => {
+    const blocked = linkSetup();
+    blocked.d.sendProposal.mockRejectedValueOnce(Object.assign(new Error("Forbidden: bot was blocked by the user"), { error_code: 403 }));
+    expect(await runScheduledRestakes(blocked.d)).toMatchObject({ failed: 1 });
+    expect(await runScheduledRestakes({ ...blocked.d, now: () => MON_9 + 3600 })).toMatchObject({ due: 0 });
+
+    const down = linkSetup();
+    down.d.sendProposal.mockRejectedValue(new Error("Telegram is down"));
+    let t = MON_9;
+    for (let i = 0; i < MAX_LINK_TRIES; i++, t += 3600) expect(await runScheduledRestakes({ ...down.d, now: () => t })).toMatchObject({ due: 1, failed: 1 });
+    expect(await runScheduledRestakes({ ...down.d, now: () => t })).toMatchObject({ due: 0 });
+    expect(down.retries.size).toBe(0);
   });
 });
