@@ -17,7 +17,7 @@ Read these before you start, and keep to them for the whole setup.
 2. **The user pastes the bot token and RPC URL into `.env` themselves.** Never ask for them in the chat. Check that a value is set with the commands below, which don't print it.
 3. **Never print, commit or share `.env`.** You may change `ALLOWED_CHAT_IDS` in it with the command in step 6, because a chat id isn't secret.
 4. **Never send a transaction.** The bot only prepares restakes, and the user signs them in their own wallet.
-5. **Auto mode (beta) is the user's own choice.** They start it with `/auto setup` in Telegram and sign in their own wallet. Never set it up for them, and never read, print, copy or move `data/helper.key`. Auto mode needs the user's account in Rabby or Brave Wallet. The user imports it there themselves: never ask to see the seed phrase or private key, and never type it for them.
+5. **Auto mode is the user's own choice.** They start it with `/auto setup` in Telegram and sign in their own wallet. Never set it up for them, and never read, print, copy or move `data/helper.key`. Auto mode needs the user's account in Rabby or Brave Wallet. The user imports it there themselves: never ask to see the seed phrase or private key, and never type it for them.
 6. Ask before installing anything system-wide (Node.js, a background service).
 7. A wallet address is public. It's fine to ask for it.
 8. The bot runs until it is stopped. Start it in the background, or ask the user to run it in their own terminal, and stop it when a step says so.

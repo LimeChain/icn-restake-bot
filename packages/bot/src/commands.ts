@@ -27,7 +27,7 @@ export function welcome(): string {
 export async function add(deps: CommandDeps, chatId: number, args: string): Promise<string> {
   const [raw, ...rest] = words(args);
   if (!raw || !isAddress(raw, { strict: false })) {
-    return "Send an address to watch, for example:\n/add <code>0x15ab…b8ba</code> main wallet";
+    return "Send an address to watch, for example:\n/add <code>0x1234…5678</code> main wallet";
   }
   const address = getAddress(raw);
   const label = rest.join(" ").slice(0, 40) || null;

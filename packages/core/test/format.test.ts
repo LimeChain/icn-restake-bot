@@ -22,6 +22,6 @@ describe("format", () => {
     expect(date(Date.UTC(2027, 1, 3) / 1000)).toBe("3 Feb 2027");
     expect(relative(1000 + 3 * 86_400, 1000)).toBe("in 3 days");
     expect(relative(1000 - 7200, 1000)).toBe("2 hours ago");
-    expect(shortAddress("0x15abcdef0123456789abcdef0123456789abb8ba")).toBe("0x15ab…b8ba");
+    expect(shortAddress("0x1234567890abcdef1234567890abcdef12345678")).toBe("0x1234…5678");
   });
 });

@@ -39,7 +39,7 @@ export function relative(unixSeconds: number, now: number): string {
   return diff >= 0 ? `in ${text}` : `${text} ago`;
 }
 
-/** "0x15ab…b8ba". */
+/** "0x1234…5678". */
 export function shortAddress(address: string): string {
   return `${address.slice(0, 6)}…${address.slice(-4)}`;
 }

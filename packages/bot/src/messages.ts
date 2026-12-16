@@ -136,7 +136,7 @@ export const WELCOME = [
 ].join("\n");
 
 export const HELP = [
-  "<b>ICN Restake Bot</b> watches ICN staking positions and tells you when rewards are ready. It never asks for your keys. To restake, it prepares the transactions and you approve them in your wallet, or, with Auto mode (beta), a limited helper key restakes for you.",
+  "<b>ICN Restake Bot</b> watches ICN staking positions and tells you when rewards are ready. It never asks for your keys. To restake, it prepares the transactions and you approve them in your wallet, or, with Auto mode, a limited helper key restakes for you.",
   "",
   "<b>Watch</b>",
   "/add <code>address</code> <code>[name]</code> — watch an address",
@@ -153,7 +153,7 @@ export const HELP = [
   "/auto <code>[name] daily|weekly|monthly|off [UTC hour]</code> — scheduled: I prepare the restake on a schedule and you approve each one",
   "/auto min <code>ICNT</code> — skip a scheduled restake below this amount",
   "",
-  "<b>Auto mode (beta)</b>",
+  "<b>Auto mode</b>",
   "/auto setup <code>[days]</code> — sign one permission in Rabby or Brave Wallet, then the bot restakes on schedule by itself",
   "/auto now — restake that way right away",
   "/auto budget <code>ICNT</code> — how much of your wallet's ICNT it may stake",

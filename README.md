@@ -2,11 +2,13 @@
 
 A small open-source tool for people who stake on [Impossible Cloud Network](https://impossiblecloud.network) (ICN) on Base. It watches ICN Link and ICNT staking positions and tells you on Telegram when rewards are ready, when a lock ends or when a node you stake on changes.
 
+It's a public good for the ICN network, built by [LimeChain](https://limechain.tech): free to use, fork and improve under the MIT licence. Everyone runs their own copy, so there is no hosted service and no one else holds your data or keys. It's provided as is; check what you approve in your wallet.
+
 It never asks for a wallet key. Watching is read-only. There are three ways to restake:
 
 - **Manual:** you send `/restake`. The bot prepares the transactions, tests them against current Base state, and you approve them in your wallet.
 - **Scheduled:** the bot prepares the restake daily, weekly or monthly, and you approve each one.
-- **Auto mode (beta):** you sign one limited permission in Rabby or Brave Wallet, and the bot restakes on schedule by itself.
+- **Auto mode:** you sign one limited permission in Rabby or Brave Wallet, and the bot restakes on schedule by itself.
 
 ## What it tells you
 
@@ -81,11 +83,11 @@ Choose a schedule in the last step of `/restake`, or send `/auto weekly` (or `da
 
 It skips a run, without a message, when there's nothing to restake or less than your minimum (`/auto min 20`). It also skips while an earlier link is still waiting, and while you've paused the bot with `/pause`. If the test fails, it tells you why instead of offering the restake.
 
-## Auto mode (beta)
+## Auto mode
 
 With Auto mode you sign one permission, and from then on the bot restakes on your schedule without asking you each time.
 
-**Beta.** Every step passes test runs against live Base state (`npm run simulate-auto-mode`), but Auto mode is new and not yet widely used with real wallets. Start with a short permission (`/auto setup 30`), and tell us how it goes with your wallet.
+Every step is tested against live Base state (`npm run simulate-auto-mode`) and has run on Base mainnet with a real wallet. A short permission (`/auto setup 30`) is a good way to start.
 
 **What you need**
 
@@ -93,7 +95,7 @@ With Auto mode you sign one permission, and from then on the bot restakes on you
 - **Rabby or Brave Wallet** with the same account. You import it there yourself (seed phrase or private key). Type it only into the wallet, and never give it to the bot or to an AI agent: neither needs it. MetaMask itself refuses to sign this kind of permission for a site, by design. Rabby and Brave are built to sign it without changing your smart account. Avoid Rainbow's "Smart Wallet" setting: it would replace MetaMask's smart account and stop Auto mode. Ledger and Trezor accounts can't become MetaMask smart accounts, so they stay on one-tap restakes.
 - A little ETH on Base for the bot's **helper key**, which pays the gas (about 0.0005 ETH lasts many restakes). The bot shows its address as "the bot's gas account". It isn't a second wallet of yours and never holds your tokens.
 
-**Set it up:** choose nodes and a lock with `/restake`, then send `/auto setup` (or tap "Turn on Auto mode (beta)" under `/auto`). The bot creates its helper key (`data/helper.key`, readable only by you) and sends a link to a page on this computer. Open it in the browser with Rabby or Brave, sign the permission, then send one ordinary transaction that sets the ICNT budget; the page hands your signature to the bot only after that transaction, so the bot never holds a permission without its budget. Then send the bot's gas account about 0.0005 ETH on Base (the page has a button that prepares it on Base). A "Check if it's ready" button tells you what's left. Weekly restakes start if no schedule was on. Buttons under the setup message change how long the permission lasts (30 days to 1 year) and the lock of each new stake, and give you a fresh link.
+**Set it up:** choose nodes and a lock with `/restake`, then send `/auto setup` (or tap "Turn on Auto mode" under `/auto`). The bot creates its helper key (`data/helper.key`, readable only by you) and sends a link to a page on this computer. Open it in the browser with Rabby or Brave, sign the permission, then send one ordinary transaction that sets the ICNT budget; the page hands your signature to the bot only after that transaction, so the bot never holds a permission without its budget. Then send the bot's gas account about 0.0005 ETH on Base (the page has a button that prepares it on Base). A "Check if it's ready" button tells you what's left. Weekly restakes start if no schedule was on. Buttons under the setup message change how long the permission lasts (30 days to 1 year) and the lock of each new stake, and give you a fresh link.
 
 **What the permission allows.** Base checks these rules on every transaction (MetaMask's Delegation Framework):
 
@@ -112,7 +114,7 @@ The helper key can't move tokens out, and can't change the nodes or the lock.
 
 Nothing can leave your wallet, but whatever is staked stays locked until its lock ends. So keep the budget small, and when you turn Auto mode off, also send the cancel step on Base.
 
-**Known limits of the beta:**
+**Known limits:**
 
 - A permission replaced by a newer setup stays valid on Base until it ends or you cancel it. The bot stops using it, and `/auto revoke` cancels every one still valid, but only that step on Base makes them unusable for a leaked helper key.
 - Nothing limits how often the permission can be used. The bot itself restakes only on your schedule, but a leaked helper key could restake many times in small amounts (within the rules above). A limit on calls is planned once it's tested with MetaMask's Delegation Framework.
@@ -132,7 +134,7 @@ Before each run the bot checks the plan against the permission, checks that the 
 | `/restake [address\|name]` | Claim and restake rewards; you approve in your wallet |
 | `/auto [name] daily\|weekly\|monthly\|off [hour UTC]` | Scheduled: prepare the restake on a schedule; you approve each one. `/auto min 20` sets a minimum |
 | `/auto rotate`, `/auto split` | With several nodes: each restake goes on one node, taking turns (default), or is split across all of them |
-| `/auto setup [days]` | Auto mode (beta): sign one permission in Rabby or Brave Wallet, then the bot restakes by itself |
+| `/auto setup [days]` | Auto mode: sign one permission in Rabby or Brave Wallet, then the bot restakes by itself |
 | `/auto now` | Auto mode: restake through the permission right away, instead of waiting for the schedule |
 | `/auto budget ICNT`, `/auto revoke` | Set how much wallet ICNT Auto mode may stake; turn Auto mode off |
 | `/threshold amount\|off` | Alert when rewards ready to claim reach this many ICNT |

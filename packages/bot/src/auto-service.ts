@@ -231,10 +231,10 @@ export class AutoService {
       needsGas ? `Send about ${SUGGESTED_HELPER_ETH} ETH on Base to the bot's gas account (not your wallet; it only pays network fees, never send it ICNT):\n<code>${helper.address}</code>` : undefined,
     ].filter((x): x is string => x !== undefined);
     const sections = [
-      `🤖 <b>Auto mode (beta)</b>\nThe bot's helper key (a separate key that only pays gas, not your wallet) restakes your rewards on ScalerNode ${nodeList(nodeIds)}, locked <b>${lockLabel(settings.lockDays)}</b>, on your schedule, without asking each time. Until ${date(validUntil)}.`,
+      `🤖 <b>Auto mode</b>\nThe bot's helper key (a separate key that only pays gas, not your wallet) restakes your rewards on ScalerNode ${nodeList(nodeIds)}, locked <b>${lockLabel(settings.lockDays)}</b>, on your schedule, without asking each time. Until ${date(validUntil)}.`,
       `<b>Steps</b>\n${steps.map((t, i) => `${["①", "②", "③"][i]} ${t}`).join("\n\n")}\n\nThe bot tells you when it's ready.`,
       `<b>What the helper key can't do</b>\nMove tokens out, call anything but ICN's claim and stake, use other nodes or another lock, or stake more of your wallet's ICNT than the ICNT budget. Base checks this on every transaction. Turn it off any time: /auto revoke.`,
-      `<b>Good to know</b>\n• Beta: start with a short permission.\n• Sign in Rabby or Brave Wallet with the same account. MetaMask refuses this permission on purpose; Ledger and Trezor can't use Auto mode.\n• Never give your seed phrase to this bot or an AI agent.` +
+      `<b>Good to know</b>\n• Sign in Rabby or Brave Wallet with the same account. MetaMask refuses this permission on purpose; Ledger and Trezor can't use Auto mode.\n• Never give your seed phrase to this bot or an AI agent.` +
         (calls.length > 0 ? `\n• The budget is about ${days} days of ICNT staking rewards, plus half as headroom. Change it with /auto budget <code>ICNT</code>.` : ""),
       "The buttons below change how long the permission lasts and the lock of each new stake (your own approved restakes use that lock too).",
     ];
@@ -541,14 +541,14 @@ export class AutoService {
     if (!grant) {
       return [
         "",
-        "🤖 <b>Auto mode (beta):</b> off. If you have Rabby or Brave Wallet, you can sign one permission and this bot restakes without asking you each time: /auto setup",
+        "🤖 <b>Auto mode:</b> off. If you have Rabby or Brave Wallet, you can sign one permission and this bot restakes without asking you each time: /auto setup",
       ];
     }
     const helper = getAddress(grant.helper) as Address;
     const ready = await readiness(this.d.client, getAddress(address), helper).catch(() => undefined);
     const lines = [
       "",
-      `🤖 <b>Auto mode (beta):</b> on until ${date(grant.validUntil)}, ScalerNode ${nodeList(grant.nodeIds)}, locked ${lockLabel(grant.lockDays)}. Turn off: /auto revoke`,
+      `🤖 <b>Auto mode:</b> on until ${date(grant.validUntil)}, ScalerNode ${nodeList(grant.nodeIds)}, locked ${lockLabel(grant.lockDays)}. Turn off: /auto revoke`,
     ];
     if (ready) {
       lines.push(isUnlimited(ready.allowance)

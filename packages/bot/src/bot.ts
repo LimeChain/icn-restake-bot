@@ -125,7 +125,7 @@ export interface BotOptions extends cmd.CommandDeps {
 const COMMANDS = [
   { command: "status", description: "Current positions and rewards" },
   { command: "restake", description: "Claim and restake rewards on one or more nodes (you approve in your wallet)" },
-  { command: "auto", description: "Restake on a schedule: you approve each one, or Auto mode (beta) with Rabby or Brave" },
+  { command: "auto", description: "Restake on a schedule: you approve each one, or Auto mode with Rabby or Brave" },
   { command: "add", description: "Watch an address: /add 0x… [name]" },
   { command: "remove", description: "Stop watching an address" },
   { command: "list", description: "Addresses you watch" },
@@ -352,7 +352,7 @@ export function createBot(opts: BotOptions): Bot {
       kb.row().text("Change nodes or lock", `rc:${short(address)}`);
       if (auto) {
         const on = !!opts.store.activeGrant(chatId, address);
-        kb.row().text(on ? "Turn off Auto mode" : "🤖 Turn on Auto mode (beta)", `${on ? "ax" : "ag"}:${short(address)}`);
+        kb.row().text(on ? "Turn off Auto mode" : "🤖 Turn on Auto mode", `${on ? "ax" : "ag"}:${short(address)}`);
       }
     }
     return { text, kb };
