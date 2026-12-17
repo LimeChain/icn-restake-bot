@@ -2,7 +2,7 @@
 
 A small open-source tool for people who stake on [Impossible Cloud Network](https://impossiblecloud.network) (ICN) on Base. It watches ICN Link and ICNT staking positions and tells you on Telegram when rewards are ready, when a lock ends or when a node you stake on changes.
 
-It's a public good for the ICN network, built by [LimeChain](https://limechain.tech): free to use, fork and improve under the MIT licence. Everyone runs their own copy, so there is no hosted service and no one else holds your data or keys. It's provided as is; check what you approve in your wallet.
+It's a public good for the ICN network, built by [LimeChain](https://limechain.tech). It's an independent project, not affiliated with or endorsed by Impossible Cloud Network. It's free to use, fork and improve under the MIT licence. Everyone runs their own copy, so there is no hosted service and no one else holds your data or keys. It's provided as is; check what you approve in your wallet.
 
 It never asks for a wallet key. Watching is read-only. There are three ways to restake:
 
