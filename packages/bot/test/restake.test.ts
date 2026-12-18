@@ -28,6 +28,12 @@ describe("node picker", () => {
     expect(v.buttons[0]).toMatchObject({ nodeId: 7n, selected: true });
   });
 
+  it("describes the split the restake will really use", () => {
+    const two = [{ nodeId: 7n, weight: 1 }, { nodeId: 41n, weight: 1 }];
+    expect(renderNodePicker(all, makeSnapshot(), two).text).toContain("taking turns, one node per restake"); // the default
+    expect(renderNodePicker(all, makeSnapshot(), two, false).text).toContain("split equally");
+  });
+
   it("shows a few other nodes (sharing first, then rented, then by stake) and links to the full list", () => {
     const v = renderNodePicker(all, makeSnapshot(), []);
     const others = v.buttons.slice(1).map((b) => b.nodeId);

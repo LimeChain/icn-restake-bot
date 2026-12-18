@@ -146,9 +146,9 @@ const n = (x: bigint): number => Number(x);
 /**
  * How far behind the chain tip reads are pinned. Load-balanced RPCs (including the public Base
  * one) route calls to different nodes, and a node that hasn't seen the newest block yet answers
- * "block not found". Two Base blocks is about 4 seconds.
+ * "block not found". Base makes a block every 0.2 seconds, so 10 blocks is about 2 seconds.
  */
-export const CONFIRMATION_LAG = 2n;
+export const CONFIRMATION_LAG = 10n;
 
 export async function readProtocolState(client: IcnClient, blockNumber?: bigint): Promise<ProtocolState> {
   const target = blockNumber ?? (await client.getBlockNumber({ cacheTime: 0 })) - CONFIRMATION_LAG;

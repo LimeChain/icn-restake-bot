@@ -121,7 +121,7 @@ export const icnProtocolModules = {
 
 export type IcnProtocolModule = keyof typeof icnProtocolModules;
 
-/** Protocol funds contracts (ERC-1967 proxies). Read-only for this toolkit. */
+/** Protocol funds contracts (ERC-1967 proxies). Read-only for this bot. */
 export const reservePool: ProxiedContractEntry = {
   label: "ReservePool (Proxy)",
   address: "0x5AcBfF1f97CB82E69910a825d7d724880C62Eec8",
@@ -147,7 +147,7 @@ export const treasury: ProxiedContractEntry = {
   },
 };
 
-/** On the official list but not used by the toolkit. Kept so the registry mirrors the list. */
+/** On the official list but not used by the bot. Kept so the registry mirrors the list. */
 export const unrelated = {
   nodeyPfp: { label: "ICN Nodey PFP", address: "0xC6D855efF2f6d232a83Adcc7C5A185EDe9a890F1", verification: sourcify("ERC1967Proxy") },
   fairdrop: { label: "ICN Fairdrop", address: "0x3E10685609C34eFf6DC2c0F85d2A3122294AC5ae", verification: sourcify("ParkERC1967Proxy") },

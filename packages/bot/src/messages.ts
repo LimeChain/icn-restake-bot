@@ -154,7 +154,7 @@ export const HELP = [
   "/auto min <code>ICNT</code> — skip a scheduled restake below this amount",
   "",
   "<b>Auto mode</b>",
-  "/auto setup <code>[days]</code> — sign one permission in Rabby or Brave Wallet, then the bot restakes on schedule by itself",
+  "/auto setup <code>[days]</code> — sign one permission in Rabby, then the bot restakes on schedule by itself",
   "/auto now — restake that way right away",
   "/auto budget <code>ICNT</code> — how much of your wallet's ICNT it may stake",
   "/auto revoke — turn it off",

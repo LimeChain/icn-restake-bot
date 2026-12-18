@@ -503,6 +503,14 @@ export class Store {
       .all(now) as unknown as GrantRow[]).map(toGrant);
   }
 
+  /** The newest grant that was in use until its end date passed (not revoked or replaced), if any. */
+  endedGrant(chatId: number, address: string, now = nowSeconds()): AutoGrant | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM auto_grants WHERE chat_id = ? AND address = ? AND status = 'active' AND valid_until <= ? ORDER BY id DESC LIMIT 1")
+      .get(chatId, address.toLowerCase(), now) as GrantRow | undefined;
+    return row && toGrant(row);
+  }
+
   activeGrant(chatId: number, address: string, now = nowSeconds()): AutoGrant | undefined {
     const row = this.db
       .prepare("SELECT * FROM auto_grants WHERE chat_id = ? AND address = ? AND status = 'active' AND valid_until > ? ORDER BY id DESC LIMIT 1")

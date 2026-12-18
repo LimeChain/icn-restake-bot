@@ -3,7 +3,7 @@
  * eth_simulateV1. Nothing is signed with a real key and nothing is sent.
  *
  * A throwaway "staker" key gets, through state overrides: EIP-7702 code pointing at MetaMask's
- * EIP7702StatelessDeleGator, some ICNT and one ICN Link. It signs the toolkit's one helper
+ * EIP7702StatelessDeleGator, some ICNT and one ICN Link. It signs the bot's one helper
  * delegation (built by packages/core/src/delegation.ts: one OR group per action and node). Then:
  *
  *   block 1  staker: approve ICNT (the helper's spend cap), stake ICNT, stake the Link
@@ -114,7 +114,7 @@ async function main(): Promise<void> {
   const onchainHash = await read<Hex>(DM, abis.delegationManagerAbi, "getDelegationHash", [unsigned]);
   if (onchainHash !== delegationHash(unsigned)) throw new Error("delegation hash does not match DelegationManager.getDelegationHash()");
   const signed = await sign(staker, unsigned);
-  /** The signed delegation with the OR group picked; by default the one the toolkit would pick. */
+  /** The signed delegation with the OR group picked; by default the one the bot would pick. */
   const as = (group: number) => withGroup(signed, group);
   const G = { claim: grant.groups.claim, restake: grant.groups.restakeLinkRewards[nodeId.toString()]!, stake: grant.groups.stakeIcnt[nodeId.toString()]! };
   console.log(`EIP-712 domain and delegation hashes match the deployed DelegationManager.`);
@@ -127,7 +127,7 @@ async function main(): Promise<void> {
   const helperStake = 400n * ICNT;
 
   const redeem = (calls: DelegatedCall[], from: Address = helper.address) => ({ from, to: DM, data: encodeRedeem(calls) });
-  /** A call on the ICN proxy. Without a group, uses the group the toolkit would pick (or claim's, for calls no group allows). */
+  /** A call on the ICN proxy. Without a group, uses the group the bot would pick (or claim's, for calls no group allows). */
   const onProxy = (abi: readonly unknown[], fn: string, args: readonly unknown[], group?: number, d: Delegation = signed): DelegatedCall => {
     const data = enc(abi, fn, args);
     return { delegation: withGroup(d, group ?? groupForCall(grant, P, data) ?? G.claim), to: P, data };

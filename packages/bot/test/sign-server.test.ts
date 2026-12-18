@@ -154,7 +154,7 @@ describe("sign server", () => {
 });
 
 describe("signing page allow-list", () => {
-  it("allows exactly the ICN functions the toolkit uses", () => {
+  it("allows exactly the ICN functions the bot uses", () => {
     const js = readFileSync(path.resolve(import.meta.dirname, "../public/sign.js"), "utf8");
     const listed = [...js.matchAll(/"(0x[0-9a-f]{8})", \/\//g)].map((m) => m[1]).sort();
     const abis = { linkRewards: linkRewardsAbi, hpDelegation: hpDelegationAbi } as const;

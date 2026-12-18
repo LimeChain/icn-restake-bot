@@ -1,5 +1,5 @@
 /**
- * Auto-mode permissions: the delegations a staker signs for the toolkit's helper key, and the
+ * Auto-mode permissions: the delegations a staker signs for the bot's helper key, and the
  * calls the helper key makes with them. Pure encoding, no network access.
  *
  * Read docs/safety-model.md first. In short:

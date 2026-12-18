@@ -10,8 +10,8 @@
  * How Auto mode uses them
  * -----------------------
  * - The staker's wallet attaches EIP7702StatelessDeleGator code to itself with EIP-7702 (MetaMask
- *   calls this "switch to smart account"). The address and the positions stay where they are.
- * - The staker signs delegations to the toolkit's helper key. Each delegation lists caveats: rules
+ *   calls this switching to a smart account). The address and the positions stay where they are.
+ * - The staker signs delegations to the bot's helper key. Each delegation lists caveats: rules
  *   that enforcer contracts check on every use.
  * - The helper key calls DelegationManager.redeemDelegations. The manager checks the signature and
  *   every caveat, then has the staker's wallet make the call, so ICN sees the staker as msg.sender.

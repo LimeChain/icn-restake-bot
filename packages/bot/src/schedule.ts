@@ -131,7 +131,7 @@ export async function runScheduledRestakes(deps: ScheduleDeps): Promise<Schedule
     }
     done();
     try {
-      if (p.quiet && !why) {
+      if (p.quiet && (!why || (attempt?.kind === "fallback" && attempt.soft))) {
         result.skipped++;
       } else {
         await deps.send(w.chatId, [why, `⏰ Scheduled restake for ${escapeHtml(w.label ?? w.address)} skipped: ${p.text}`].filter(Boolean).join("\n"));

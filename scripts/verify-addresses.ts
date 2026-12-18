@@ -136,7 +136,11 @@ async function main(): Promise<void> {
     client.readContract({ address: icnProtocol.address, abi: abis.eraManagerAbi, functionName: "getEraManagerCurrentEra" }),
     client.readContract({ address: icnProtocol.address, abi: abis.eraManagerAbi, functionName: "getEraManagerDuration" }),
   ]);
-  pass(`current era ${era}, era length ${eraBlocks} blocks (~${((Number(eraBlocks) * 2) / 3600).toFixed(1)} h at 2 s/block)`);
+  // Measure the block time instead of assuming it: Base went from 2 s to 0.2 s blocks in Nov 2026.
+  const latest = await client.getBlock();
+  const earlier = await client.getBlock({ blockNumber: latest.number - 10_000n });
+  const secondsPerBlock = Number(latest.timestamp - earlier.timestamp) / 10_000;
+  pass(`current era ${era}, era length ${eraBlocks} blocks (~${((Number(eraBlocks) * secondsPerBlock) / 60).toFixed(1)} min at ${secondsPerBlock.toFixed(2)} s/block)`);
   const admin = await client.readContract({ address: icnProtocol.address, abi: abis.icnProtocolProxyAbi, functionName: "getAdmin" });
   info(`ICN Protocol proxy admin ${admin}`);
 

@@ -43,12 +43,13 @@ code at these addresses:
 
 All six live modules are verified on Sourcify under the same contract names. This does not change
 the address we call, because the proxy address is current. It does mean ABIs taken from the listed
-addresses would be stale, so the toolkit takes ABIs from the live modules.
+addresses would be stale, so the bot takes ABIs from the live modules.
 
-## Facts that matter for the next tasks
+## Facts worth knowing
 
-- **Eras:** one era is 1,800 blocks, about 1 hour at Base's 2-second blocks. The era was 21,347 at
-  the time of the check.
+- **Eras:** one era is 1,800 blocks. Since Base moved to 0.2-second blocks in November 2026 that is
+  about 6 minutes (it was about 1 hour at the old 2-second blocks). The era was 21,347 at the time of
+  the check. `verify-addresses` prints the current era length in minutes.
 - **Restake without the 90-day wait:** ICN Link rewards can be staked straight from a claim that is
   still waiting, using `LinkRewards.batchDelegateRewards`. See [reward-flow.md](reward-flow.md).
 - **One function is not live:** `delegateUnclaimedRewards` is in the HP Delegation ABI, but the

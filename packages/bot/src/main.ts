@@ -9,11 +9,12 @@
  *   POLL_INTERVAL_MINUTES   default 15
  *   ALLOWED_CHAT_IDS        comma-separated chat ids; empty = anyone can talk to the bot, so restaking, Auto
  *                           mode and the signing page stay off until it is set
- *   SIGN_PORT               default 8787; Approve mode's signing page on http://127.0.0.1:<port>
+ *   SIGN_PORT               default 8787; the signing page on http://127.0.0.1:<port>
  *   HELPER_KEY_PATH         default ./data/helper.key; Auto mode's helper key, created on the first
  *                           /auto setup (file mode 600). It can only claim and restake within the
  *                           permission a wallet signs; it never holds the wallet's key.
  */
+import { GrammyError } from "grammy";
 import { createIcnClient, readWalletSnapshot } from "@icn-agent-toolkit/core";
 import { AutoService } from "./auto-service.ts";
 import { ensureHelper, loadHelper } from "./full-auto.ts";
@@ -215,6 +216,11 @@ async function main(): Promise<void> {
       await bot.init();
       break;
     } catch (err) {
+      // 401 (bad or revoked token) and 404 (malformed token) won't fix themselves: stop and say so.
+      if (err instanceof GrammyError && (err.error_code === 401 || err.error_code === 404)) {
+        console.error(`Telegram rejected the bot token (${err.error_code}: ${err.description}). Check TELEGRAM_BOT_TOKEN in .env: get the current token from @BotFather.`);
+        process.exit(1);
+      }
       if (attempt >= 6) throw err;
       log(`Telegram isn't reachable yet (${errorText(err).split("\n")[0]}); trying again in 20 s`);
       await sleep(20_000);

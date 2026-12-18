@@ -17,7 +17,7 @@ Read these before you start, and keep to them for the whole setup.
 2. **The user pastes the bot token and RPC URL into `.env` themselves.** Never ask for them in the chat. Check that a value is set with the commands below, which don't print it.
 3. **Never print, commit or share `.env`.** You may change `ALLOWED_CHAT_IDS` in it with the command in step 6, because a chat id isn't secret.
 4. **Never send a transaction.** The bot only prepares restakes, and the user signs them in their own wallet.
-5. **Auto mode is the user's own choice.** They start it with `/auto setup` in Telegram and sign in their own wallet. Never set it up for them, and never read, print, copy or move `data/helper.key`. Auto mode needs the user's account in Rabby or Brave Wallet. The user imports it there themselves: never ask to see the seed phrase or private key, and never type it for them.
+5. **Auto mode is the user's own choice.** They start it with `/auto setup` in Telegram and sign in their own wallet. Never set it up for them, and never read, print, copy or move `data/helper.key`. Auto mode needs the user's account in Rabby (Brave Wallet should work too but isn't tested yet). The user imports it there themselves: never ask to see the seed phrase or private key, and never type it for them.
 6. Ask before installing anything system-wide (Node.js, a background service).
 7. A wallet address is public. It's fine to ask for it.
 8. The bot runs until it is stopped. Start it in the background, or ask the user to run it in their own terminal, and stop it when a step says so.
@@ -85,7 +85,7 @@ npm run verify-addresses
 
 - Success ends with `All checks passed.`
 - Any `FAIL` line, or `check(s) FAILED`, means stop and tell the user. Don't restake until it passes.
-- `info` lines are normal. Some say ICN's official list still shows an older address: those modules were upgraded, and the toolkit uses the current ones.
+- `info` lines are normal. Some say ICN's official list still shows an older address: those modules were upgraded, and the bot uses the current ones.
 
 Optionally, ask for the wallet address the user stakes from and show its status:
 
@@ -95,10 +95,11 @@ npm run status -- 0xTheirAddress
 
 ### 6. Start the bot and make it private
 
-Start the bot in the background and keep its output in a log file:
+Start the bot in the background, keep its output in a log file, and save its process id so you can stop it later from any shell:
 
 ```bash
-touch bot.log && chmod 600 bot.log && npm run bot > bot.log 2>&1 &
+touch bot.log && chmod 600 bot.log
+npm run bot > bot.log 2>&1 & echo $! > bot.pid
 ```
 
 (Or ask the user to run `npm run bot` in their own terminal and tell you what it prints.)
@@ -112,17 +113,25 @@ grep -o 'new chat [0-9-]*' bot.log
 It prints a line like `new chat 123456789`. If nothing shows (the line is logged only the first time a chat is seen), read the chat ids from the bot's database instead:
 
 ```bash
-node --disable-warning=ExperimentalWarning -e "const {DatabaseSync}=require('node:sqlite');console.log(new DatabaseSync('data/icn-toolkit.sqlite').prepare('SELECT chat_id FROM chats').all().map(r=>r.chat_id).join(','))"
+node --env-file-if-exists=.env --disable-warning=ExperimentalWarning -e "const {DatabaseSync}=require('node:sqlite');console.log(new DatabaseSync(process.env.DATABASE_PATH||'data/icn-toolkit.sqlite').prepare('SELECT chat_id FROM chats').all().map(r=>r.chat_id).join(','))"
 ```
 
-Stop the bot (`kill %1` in the same shell, or Ctrl+C in the user's terminal). Then put the chat id into `.env` without printing the file, replacing `123456789` with the real one:
+Stop the bot. If you started it as above, run this (it works from a new shell too):
+
+```bash
+kill "$(cat bot.pid)" && rm bot.pid
+```
+
+If the user started it in their own terminal, ask them to press Ctrl+C there. Then put the chat id into `.env` without printing the file, replacing `123456789` with the real one:
 
 ```bash
 node -e "const f='.env',fs=require('fs');fs.writeFileSync(f,fs.readFileSync(f,'utf8').replace(/^ALLOWED_CHAT_IDS=.*$/m,'ALLOWED_CHAT_IDS=123456789'))"
 grep -cE '^ALLOWED_CHAT_IDS=123456789$' .env
 ```
 
-Start the bot again. Now only the user's own chat can use it; anyone else gets "This bot is private for now." A bot started from an agent's shell stops when that session ends, so for a bot that keeps running, do step 8.
+Start the bot again with the same two commands as above. Now only the user's own chat can use it; anyone else gets "This bot is private for now."
+
+A bot started this way can keep running after your session ends, but it won't restart after a crash or a reboot. For a bot that keeps running, do step 8, and stop this copy first with the `kill` command above.
 
 ### 7. First use (the user does this in Telegram)
 
@@ -136,19 +145,19 @@ Start the bot again. Now only the user's own chat can use it; anyone else gets "
 
 ### 8. Keep it running (optional)
 
-Alerts and scheduled restakes only work while the bot runs. Offer to set it up as a background service that starts when the user logs in, and ask before doing it. First stop any copy you started by hand: two copies using the same token conflict (Telegram error 409).
+Alerts and scheduled restakes only work while the bot runs. Offer to set it up as a background service that starts when the user logs in, and ask before doing it. First stop any copy you started by hand (`kill "$(cat bot.pid)" && rm bot.pid`): two copies using the same token conflict (Telegram error 409).
 
 Whatever the system, the service must:
 
 - run in this folder (its working directory),
-- call `node` and `npm` by their full paths (`command -v node`, `command -v npm`), because services don't load the user's shell PATH (nvm, Homebrew),
-- run `npm run bot`,
+- run `node` directly by its full path (find it with `command -v node`), not `npm`: services don't load the user's shell PATH (nvm, Homebrew), and `npm` needs `node` on the PATH to start,
+- pass these arguments, which are what `npm run bot` runs: `--env-file-if-exists=.env --disable-warning=ExperimentalWarning --import tsx packages/bot/src/main.ts`,
 - write its output to a log file, such as `bot.log` in this folder,
 - restart if it stops.
 
 | System | Service | Restart after an update |
 | --- | --- | --- |
-| macOS | A LaunchAgent plist in `~/Library/LaunchAgents` with `WorkingDirectory`, `ProgramArguments`, `StandardOutPath`, `StandardErrorPath`, `RunAtLoad` and `KeepAlive`; load it with `launchctl bootstrap gui/$(id -u) <plist>` | `launchctl kickstart -k gui/$(id -u)/<label>` |
+| macOS | A LaunchAgent plist in `~/Library/LaunchAgents` with `WorkingDirectory`, `ProgramArguments` (the full node path, then the arguments above, one per string), `StandardOutPath`, `StandardErrorPath`, `RunAtLoad` and `KeepAlive`; load it with `launchctl bootstrap gui/$(id -u) <plist>` | `launchctl kickstart -k gui/$(id -u)/<label>` |
 | Linux | A systemd user service with `WorkingDirectory`, `ExecStart` and `Restart=on-failure`; `systemctl --user enable --now <name>` | `systemctl --user restart <name>` |
 | Windows | A Task Scheduler task that runs at log on, starting in this folder | End and run the task again |
 
@@ -174,4 +183,5 @@ Then restart the bot (see the table above if it runs as a service). Run `verify-
 | The wallet warns about the sign page, or seems to hang | The warning ("unlisted", "very low popularity") is expected for a page on this computer. If nothing happens, click the wallet's icon in the browser toolbar: the request is often waiting there. |
 | The sign page won't open | It only opens on the computer running the bot, while the bot runs. It never opens on a phone. |
 | Rate-limit errors | Add a `BASE_RPC_URL`. |
-| `verify-addresses` shows `FAIL` | Don't restake. Update the toolkit, and report it if it still fails. |
+| `verify-addresses` shows `FAIL` | Don't restake. Update the bot, and report it if it still fails. |
+| The log says "Telegram rejected the bot token" | The token in `.env` is wrong or was revoked. Get the current one from @BotFather, put it in `.env`, and start the bot again. A service set up in step 8 keeps restarting until the token is fixed, so stop it first or restart it after the fix. |

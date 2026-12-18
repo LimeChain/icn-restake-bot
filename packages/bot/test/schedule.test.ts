@@ -111,6 +111,19 @@ describe("runScheduledRestakes", () => {
     expect(dl.send).toHaveBeenCalledWith(1, "⏰ Scheduled restake for main skipped: A test run on Base failed.");
   });
 
+  it("says a permission ended only alongside a restake, not on a quiet skip", async () => {
+    const ended = { kind: "fallback" as const, reason: "your Auto mode permission ended on 1 Dec 2026", soft: true };
+    const quiet = setup();
+    const dq = { ...deps(quiet, async () => ({ kind: "message", text: "below", quiet: true })), auto: vi.fn(async () => ended) };
+    expect(await runScheduledRestakes(dq)).toMatchObject({ skipped: 1 });
+    expect(dq.send).not.toHaveBeenCalled();
+
+    const due = setup();
+    const ds = { ...deps(due, async () => sign), auto: vi.fn(async () => ended) };
+    expect(await runScheduledRestakes(ds)).toMatchObject({ prepared: 1 });
+    expect(ds.sendProposal).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ text: expect.stringContaining("permission ended on 1 Dec 2026") }));
+  });
+
   it("retries at the next poll when reading the chain fails", async () => {
     const store = setup();
     let calls = 0;

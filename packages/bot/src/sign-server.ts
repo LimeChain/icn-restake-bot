@@ -3,7 +3,7 @@
  *
  * The bot prepares a restake, simulates it, and stores it as a sign request with a random id. The
  * user opens /sign/<id> in the browser where MetaMask runs. The page shows what will happen, and
- * MetaMask asks the user to approve. The toolkit never sees or holds a key. Afterwards the page
+ * MetaMask asks the user to approve. The bot never sees or holds a key. Afterwards the page
  * reports the transaction hashes here; the server checks them on chain and the bot reports back.
  *
  * Hardening:

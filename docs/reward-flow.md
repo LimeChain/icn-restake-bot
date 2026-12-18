@@ -12,7 +12,7 @@ functions that you call through that proxy.
 1. **Claiming costs nothing in rewards.** Both reward types accrue continuously. A claim only moves
    a checkpoint forward, so claiming often or rarely ends with the same total. Unclaimed rewards
    don't compound, though. Rewards only start earning once they're restaked.
-2. **Restaking doesn't cost a reward era.** Eras (1,800 blocks, about 1 hour) only matter when you
+2. **Restaking doesn't cost a reward era.** Eras (1,800 blocks, about 6 minutes) only matter when you
    unstake or move a stake. Restaking rewards creates a new stake that earns from the same block.
    A "restake when it doesn't cost an era" rule has nothing to guard against for
    restaking. It applies only to moving stakes between nodes (see "What things cost").
@@ -25,16 +25,16 @@ functions that you call through that proxy.
    (`delegateUnclaimedRewards`), but ICN has not enabled it on the live proxy.
 5. **Lock length drives APY a lot.** Today a 1-day lock earns 0.58% base APY, 90 days earns 7.25%
    and 48 months earns 47.49%. So restaking Link rewards with the minimum 90-day lock earns far
-   less than a long lock. The toolkit must make the user choose the lock.
+   less than a long lock. So the bot always asks the user to choose the lock.
 6. **Only the staking address can claim or restake.** Every function acts on `msg.sender`'s own
-   positions. There is no operator or "claim on behalf" role. This is the central constraint for
-   Auto mode (task 3).
+   positions. There is no operator or "claim on behalf" role. This is why Auto mode works through
+   a permission signed by the staking address (see [safety-model.md](safety-model.md)).
 
 ## Time units
 
 | Unit | Value | Used for |
 |---|---|---|
-| Era | 1,800 Base blocks, about 1 hour. Era 21,347 at the time of reading | Unstake and reclaim waits, HyperNode activation |
+| Era | 1,800 Base blocks. About 6 minutes since Base moved to 0.2-second blocks in November 2026 (about 1 hour before that). Era 21,347 on 10 Dec 2026 | Unstake and reclaim waits, HyperNode activation |
 | Month | Exactly 30 days, in the contracts | ICN Link reward curve, lock limits |
 | Lock unit | 1 day | ICNT locks must be a whole number of days, from 1 day to 48 months (1,440 days) |
 
@@ -47,10 +47,9 @@ owner and node type and addressed by `stakeIndex`. A HyperNode takes at most 400
 ScalerNode at most 2,000.
 
 **How rewards accrue.** Rewards depend on time alone. They follow a 48-month cumulative curve that
-started on 3 Jul 2025, so 10 Dec 2026 is month 17 of 48. The full pool is 140M ICNT over 55,000
-Links, about 2,545 ICNT per Link:
-- 15% of that is a one-time fixed reward per Link, about 381.8 ICNT. It is claimed separately with
-  `claimFixedRewards(sortedLinkIds)` and paid straight to the wallet.
+started on 3 Jul 2025 (read from the ICN Link contract), so 10 Dec 2026 is month 17 of 48:
+- 15% of a Link's rewards is a one-time fixed reward (ICN's docs call it the month-0 share). It is
+  claimed separately with `claimFixedRewards(sortedLinkIds)` and paid straight to the wallet.
 - The rest accrues along the curve while the Link is staked. Within a month it accrues linearly.
 - In the live code, a Link's reward does not depend on the node's uptime or performance. The docs
   say missed monitoring reduces rewards and that a Link's term can be cut, but the live ICN Link
@@ -145,8 +144,10 @@ called.
      ICNT still staked on a node can't be withdrawn without undelegating first, even after the lock
      ends.
 
-**Slashing.** In the live code, `slashScalerNode` takes only the node operator's own collateral.
-Delegators' ICNT is not touched.
+**Slashing.** In the live code read on 10 Dec 2026, `slashScalerNode` takes only the node
+operator's own collateral, and delegators' ICNT is not touched. ICN's docs say delegated ICNT stays
+at risk and withdrawals are subject to slashing penalties, so treat slashing as possible: ICN can
+upgrade the contract.
 
 ## What things cost
 
@@ -156,25 +157,24 @@ Delegators' ICNT is not touched.
 | Leave rewards unclaimed | No compounding | — |
 | Restake Link rewards via `batchDelegateRewards` | None | New ICNT locked for at least the claim's remaining wait (up to 90 days). A short lock earns a low APY. |
 | Restake ICNT rewards (claim, then stake) | None | 4 transactions, and the user must choose a lock |
-| Move ICNT to another node | About 2 eras (2 hours) of rewards on that amount | 3 transactions |
+| Move ICNT to another node | About 2 eras (about 12 minutes) of rewards on that amount | 3 transactions |
 | Unstake Links | Rewards stop at the request, plus 2 eras before Links are free | Time unstaked is never earned back |
 
-## What this means for the toolkit
+## How the bot uses this
 
-- **Phase 1 (read-only).** Everything above can be read for any address with view calls, so no keys
-  are needed. "Claimable" in the Console maps to `getPendingRewards` for Links and
+- **Reading.** Everything above can be read for any address with view calls, so watching needs no
+  keys. "Claimable" in the Console maps to `getPendingRewards` for Links and
   `unclaimedDelegationRewards` for ICNT. "Awaiting withdrawal" maps to claims whose unlock time
   hasn't passed.
-- **Phase 2 (claim and restake).** The default restake for Link rewards should be claim, then
-  `batchDelegateRewards`, with the lock chosen by the user. Offer "claim, wait 90 days, withdraw"
-  as the alternative.
-- **Phase 2, positions.** Every restake creates a new ICNT position, so positions multiply over
-  time. Bundling claims into one `batchDelegateRewards` call keeps the count down. Always re-read
-  indexes right before sending.
-- **Task 3 (Auto mode).** Because only the staker can act, the helper key has to act through the
-  wallet that holds the stake. Positions held directly by a normal wallet (EOA) can't be automated
-  without moving them to a smart wallet. Moving means unstaking, which loses about 2 eras of
-  rewards plus the time the Links are unstaked. Task 3 has to confirm this and weigh it.
+- **Restaking Link rewards.** The bot claims, then calls `batchDelegateRewards`, with the lock the
+  user chose. It bundles claims into one call to keep the number of new positions down, and
+  re-reads indexes right before sending.
+- **Positions add up.** Every restake creates a new ICNT position, and every later claim pays gas
+  for each one. That's why, with several nodes, the bot by default puts each restake on one node,
+  taking turns (see the README).
+- **Auto mode.** Because only the staker can act, the bot's helper key acts through the staking
+  address itself: the address is a MetaMask smart account (EIP-7702), so nothing has to be unstaked
+  or moved. See [safety-model.md](safety-model.md).
 
 ## Where the docs and the live code differ
 
@@ -184,6 +184,8 @@ Delegators' ICNT is not touched.
   ScalerNode operator collateral.
 - The docs show only the claim, wait, withdraw, stake path for Link rewards. The code also allows
   restaking a locked claim directly.
+- The docs say delegated ICNT stays at risk of slashing. The live slashing doesn't touch it (see
+  "Slashing" above).
 
 ## Checks
 

@@ -113,7 +113,7 @@ describe("checks", () => {
 
   it("explains a wallet that isn't (or is no longer) a MetaMask smart account", () => {
     expect(smartAccountProblem("metamask")).toBeUndefined();
-    expect(smartAccountProblem("none")).toMatch(/Switch to smart account/);
+    expect(smartAccountProblem("none")).toMatch(/"Smart account" and turn it on for Base/);
     expect(smartAccountProblem("other")).toMatch(/another wallet app/);
   });
 
@@ -288,6 +288,17 @@ describe("AutoService", () => {
   const record = (store: Store, grantId: number, createdAt = NOW) =>
     store.recordAutoSend({ address: owner.address, chatId: 1, hash: HASH, raw: "0x02", helper: helper.address, nonce: 7, grantId, nodes: [8n] }, createdAt);
 
+  it("says when the permission has ended, for 30 days, and not after a revoke", async () => {
+    const end = NOW + 10 * ONE_DAY;
+    const { store } = await storeWithGrant("owner", [8n], end);
+    const at = (t: number) => service(store, fakeClient(), { now: () => t }).auto.run(1, owner.address);
+    expect(await at(end + ONE_DAY)).toMatchObject({ kind: "fallback", reason: expect.stringContaining("permission ended on") });
+    expect(store.endedGrant(1, owner.address, end + ONE_DAY)).toBeDefined();
+    expect(await at(end + 31 * ONE_DAY)).toBeUndefined(); // long ago: no more reminders
+    store.revokeGrants(1, owner.address);
+    expect(await at(end + ONE_DAY)).toBeUndefined(); // turned off on purpose: nothing to explain
+  });
+
   it.each(["pause", "revoke"])("stops a signed transaction before sending on %s", async (change) => {
     const { store } = await storeWithGrant();
     const broadcast = vi.fn(async (): Promise<Hex> => HASH);
@@ -436,7 +447,7 @@ describe("AutoService", () => {
   it("won't set up a wallet that isn't a MetaMask smart account", async () => {
     const { store } = await storeWithGrant("none");
     const { auto } = service(store, fakeClient({ code: "0x" }));
-    expect((await auto.setup(1, owner.address)).text).toMatch(/Switch to smart account/);
+    expect((await auto.setup(1, owner.address)).text).toMatch(/"Smart account" and turn it on for Base/);
   });
 
   it("sets up a permission for the chosen nodes and lock, with a budget step and a setup link", async () => {
@@ -452,7 +463,7 @@ describe("AutoService", () => {
     expect(r.choices).toEqual({ address: owner.address, grantDays: 30, lockDays: LOCK });
     expect(r.text).not.toMatch(/unlimited/);
     expect(r.url).toMatch(/^http:\/\/127\.0\.0\.1:8787\/auto\/[0-9a-f]{32}$/);
-    expect(r.text).toMatch(/Rabby or Brave Wallet/);
+    expect(r.text).toMatch(/Sign in Rabby/);
     const request = store.getSignRequest(r.url!.split("/").pop()!)!;
     expect(request).toMatchObject({ kind: "grant", status: "open" });
     expect(request.calls).toHaveLength(1); // the ICNT budget

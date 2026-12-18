@@ -143,7 +143,7 @@ export interface BotOptions extends cmd.CommandDeps {
 const COMMANDS = [
   { command: "status", description: "Current positions and rewards" },
   { command: "restake", description: "Claim and restake rewards on one or more nodes (you approve in your wallet)" },
-  { command: "auto", description: "Restake on a schedule: you approve each one, or Auto mode with Rabby or Brave" },
+  { command: "auto", description: "Restake on a schedule: you approve each one, or Auto mode with Rabby" },
   { command: "add", description: "Watch an address: /add 0x… [name]" },
   { command: "remove", description: "Stop watching an address" },
   { command: "list", description: "Addresses you watch" },
@@ -230,7 +230,8 @@ export function createBot(opts: BotOptions): Bot {
   async function nodePicker(chatId: number, address: string) {
     const service = opts.restake!.service;
     const [all, snapshot] = await Promise.all([service.nodes(), opts.read(address)]);
-    const view = renderNodePicker(all, snapshot, selectedFor(chatId, address));
+    // New settings take turns between nodes (the default), so say that unless the user chose /auto split.
+    const view = renderNodePicker(all, snapshot, selectedFor(chatId, address), opts.store.getRestakeSettings(chatId, address)?.rotate ?? true);
     const kb = new InlineKeyboard();
     view.buttons.forEach((b, i) => {
       kb.text(b.label, `rt:${short(address)}:${b.nodeId}`);
@@ -496,7 +497,7 @@ export function createBot(opts: BotOptions): Bot {
     const grantDays = Number(ctx.match[3]), lockDays = Number(ctx.match[4]);
     const buttons = (ctx.callbackQuery.message?.reply_markup?.inline_keyboard ?? []).flat();
     const url = buttons.find((b): b is typeof b & { url: string } => "url" in b && typeof b.url === "string")?.url;
-    const r: AutoReply = { text: "", url, button: "Set up in Rabby or Brave", explain: true, choices: { address: w.address, grantDays, lockDays } };
+    const r: AutoReply = { text: "", url, button: "Set up in Rabby", explain: true, choices: { address: w.address, grantDays, lockDays } };
     const view: AutoView = ctx.match[1] === "p" ? "grant" : ctx.match[1] === "q" ? "lock" : "main";
     let apy: Map<number, bigint> | undefined;
     if (view === "lock") {

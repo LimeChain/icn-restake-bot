@@ -74,12 +74,12 @@ function renderWallets() {
   const list = [...wallets.values()];
   if (list.length === 0 && window.ethereum) list.push({ info: { name: "this browser's wallet", rdns: "injected" }, provider: window.ethereum });
   if (list.length === 0) {
-    setStatus("No wallet found in this browser. Open the link in the browser where Rabby or Brave Wallet is installed.", "bad");
+    setStatus("No wallet found in this browser. Open the link in the browser where Rabby is installed.", "bad");
     return;
   }
   if ($("status").className === "bad" && /No wallet found/.test($("status").textContent)) setStatus("");
-  // Rabby and Brave first; MetaMask last and explained.
-  const rank = (w) => (/rabby|brave/i.test(w.info.rdns) ? 0 : /metamask/i.test(w.info.rdns) ? 2 : 1);
+  // Rabby first (tested); MetaMask last and explained; the rest, Brave included, marked not tried.
+  const rank = (w) => (/rabby/i.test(w.info.rdns) ? 0 : /metamask/i.test(w.info.rdns) ? 2 : 1);
   for (const w of list.sort((a, b) => rank(a) - rank(b))) {
     const button = document.createElement("button");
     button.type = "button";
@@ -91,7 +91,7 @@ function renderWallets() {
     } else if (rank(w) === 1) {
       // Not checked for Auto mode. It may work; the bot verifies any signature before using it.
       button.className = "secondary";
-      button.title = "Not tried with Auto mode yet. It is built for Rabby and Brave Wallet.";
+      button.title = "Not tried with Auto mode yet. It is tested with Rabby.";
       button.textContent = `Sign with ${w.info.name} (not tried yet)`;
     }
     button.addEventListener("click", () => signWith(w.provider, w.info.name));
@@ -409,4 +409,4 @@ async function load() {
 }
 
 $("budget").addEventListener("click", sendBudget);
-load().catch(() => setStatus("Couldn't reach the toolkit. Is the bot running?", "bad"));
+load().catch(() => setStatus("Couldn't reach the bot. Is it running?", "bad"));

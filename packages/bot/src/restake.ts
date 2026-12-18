@@ -102,7 +102,7 @@ const thousands = (wei: bigint) => (wei / WAD).toLocaleString("en-US");
  * share income with stakers first, then rented ones, then by ICNT staked), and a link to the
  * ICN Console for the full list.
  */
-export function renderNodePicker(all: ScalerNodeSummary[], s: WalletSnapshot, selected: RestakeTarget[]): NodePickerView {
+export function renderNodePicker(all: ScalerNodeSummary[], s: WalletSnapshot, selected: RestakeTarget[], rotate = true): NodePickerView {
   const nodes = stakeableNodes(all);
   const yours = yourStakeByNode(s);
   const chosen = new Set(selected.map((t) => t.nodeId));
@@ -133,7 +133,7 @@ export function renderNodePicker(all: ScalerNodeSummary[], s: WalletSnapshot, se
     `All ${nodes.length} nodes: <a href="${ICN_CONSOLE_URL}">ICN Console</a>. To pick one by number: /restake <code>nodes 12</code>`,
     "",
     selected.length
-      ? `Chosen: ${selected.map((t) => `#${t.nodeId}`).join(", ")}, ${describeSplit(selected)}. Tap Continue.`
+      ? `Chosen: ${selected.map((t) => `#${t.nodeId}`).join(", ")}, ${describeSplit(selected, rotate)}. Tap Continue.`
       : `Tap up to ${MAX_RESTAKE_NODES} nodes, then Continue.`,
   ].join("\n");
   return {

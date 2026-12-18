@@ -94,8 +94,11 @@ export type AutoAttempt =
   | { kind: "notice"; text: string }
   /** Nothing to restake, or less than the minimum: skip quietly. */
   | { kind: "quiet" }
-  /** Couldn't restake on its own; the caller offers the one-tap version with this reason. */
-  | { kind: "fallback"; reason: string };
+  /**
+   * Couldn't restake on its own; the caller offers the one-tap version with this reason. With
+   * `soft`, the reason is only worth saying alongside a restake: a quiet skip stays quiet.
+   */
+  | { kind: "fallback"; reason: string; soft?: boolean };
 
 /**
  * explain: add a "Why a helper key?" button that sends HELPER_KEY_EXPLAINED.
@@ -234,7 +237,11 @@ export class AutoService {
     const now = this.now();
     const store = this.d.store;
     const grant = store.activeGrant(chatId, address, now);
-    if (!grant) return undefined;
+    if (!grant) {
+      // Say so when the permission ran out in the last 30 days, so the user knows why they get a link again.
+      const ended = store.endedGrant(chatId, address, now);
+      return ended && now - ended.validUntil < 30 * ONE_DAY ? { kind: "fallback", reason: `your Auto mode permission ended on ${date(ended.validUntil)}; send /auto setup to sign a new one`, soft: true } : undefined;
+    }
     // One open Auto send at a time for the whole gas account. Every wallet's Auto restake uses the
     // same helper key, so a second send would take the next nonce and could stall behind, or take
     // the place of, the open one. One-tap restakes aren't held back: the wallet signs those.
@@ -348,7 +355,7 @@ export class AutoService {
     return `\n⛽ The bot's gas account (its helper key) has ${formatEther(balance)} ETH left, enough for about ${left} more restake${left === 1n ? "" : "s"}. Send it about ${SUGGESTED_HELPER_ETH} ETH on Base: <code>${helper}</code>`;
   }
 
-  /** /auto setup: builds the permission and a link to sign it in Rabby or Brave Wallet. */
+  /** /auto setup: builds the permission and a link to sign it in Rabby. */
   async setup(chatId: number, address: string, days = DEFAULT_GRANT_DAYS): Promise<AutoReply> {
     if (!Number.isInteger(days) || days < 1 || days > MAX_GRANT_DAYS) return { text: `Choose how many days the permission lasts, from 1 to ${MAX_GRANT_DAYS}, for example /auto setup <code>180</code>.` };
     const settings = this.d.store.getRestakeSettings(chatId, address);
@@ -396,7 +403,7 @@ export class AutoService {
     const needsGas = !(await this.hasGas(helper.address).catch(() => false));
     const ttl = SETUP_TTL_SECONDS / 60;
     const steps = [
-      `Tap <b>Set up in Rabby or Brave</b> below and sign. Open it on the computer that runs this bot, not your phone; the link works for ${ttl} minutes.`,
+      `Tap <b>Set up in Rabby</b> below and sign. Open it on the computer that runs this bot, not your phone; the link works for ${ttl} minutes.`,
       calls.length === 0 ? undefined : lowering
         ? `Confirm the transaction on the same page. It lowers what ICN staking may take from your wallet from ${unlimited ? "<b>unlimited</b>" : icnt(ready.allowance)} to <b>${icnt(budget)}</b>, your ICNT budget. The page hands your signature to the bot only after this, so the permission never exists without its budget.`
         : `Confirm the transaction on the same page. It lets ICN staking take up to <b>${icnt(budget)}</b> from your wallet, your ICNT budget. The page hands your signature to the bot only after this.`,
@@ -406,11 +413,11 @@ export class AutoService {
       `🤖 <b>Auto mode</b>\nThe bot's helper key (a separate key that only pays gas, not your wallet) restakes your rewards on ScalerNode ${nodeList(nodeIds)}, locked <b>${lockLabel(settings.lockDays)}</b>, on your schedule, without asking each time. Until ${date(validUntil)}.`,
       `<b>Steps</b>\n${steps.map((t, i) => `${["①", "②", "③"][i]} ${t}`).join("\n\n")}\n\nThe bot tells you when it's ready.`,
       `<b>What the helper key can't do</b>\nMove tokens out, call anything but ICN's claim and stake, use other nodes or another lock, or stake more of your wallet's ICNT than the ICNT budget. Base checks this on every transaction. Turn it off any time: /auto revoke.`,
-      `<b>Good to know</b>\n• Sign in Rabby or Brave Wallet with the same account. MetaMask refuses this permission on purpose; Ledger and Trezor can't use Auto mode.\n• Never give your seed phrase to this bot or an AI agent.` +
+      `<b>Good to know</b>\n• Sign in Rabby with the same account (Brave Wallet should work too, but isn't tested yet). MetaMask refuses this permission on purpose; hardware wallets (Ledger, Trezor) can't use Auto mode.\n• Never give your seed phrase to this bot or an AI agent.` +
         (calls.length > 0 ? `\n• The budget is about ${days} days of ICNT staking rewards, plus half as headroom. Change it with /auto budget <code>ICNT</code>.` : ""),
       "The buttons below change how long the permission lasts and the lock of each new stake (your own approved restakes use that lock too).",
     ];
-    return { text: sections.join("\n\n"), url: autoSetupUrl(this.d.signPort, id), button: "Set up in Rabby or Brave", explain: true,
+    return { text: sections.join("\n\n"), url: autoSetupUrl(this.d.signPort, id), button: "Set up in Rabby", explain: true,
       choices: { address: owner, grantDays: days, lockDays: settings.lockDays } };
   }
 
@@ -722,7 +729,7 @@ export class AutoService {
     if (!grant) {
       return [
         "",
-        "🤖 <b>Auto mode:</b> off. If you have Rabby or Brave Wallet, you can sign one permission and this bot restakes without asking you each time: /auto setup",
+        "🤖 <b>Auto mode:</b> off. If you have Rabby, you can sign one permission and this bot restakes without asking you each time: /auto setup",
       ];
     }
     const helper = getAddress(grant.helper) as Address;

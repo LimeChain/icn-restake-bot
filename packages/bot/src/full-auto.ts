@@ -3,9 +3,9 @@
  *
  * How it works (details in docs/safety-model.md):
  * - The wallet must already be a MetaMask smart account (EIP-7702 code pointing to MetaMask's
- *   EIP7702StatelessDeleGator). MetaMask does that with "switch to smart account".
+ *   EIP7702StatelessDeleGator). MetaMask does that when the user turns on Smart account in the account's details.
  * - The wallet signs ONE delegation for this bot's helper key, in a wallet that allows it (Rabby or
- *   Brave Wallet; MetaMask refuses on purpose). Its caveats only allow the ICN proxy, no ETH, until
+ *   Brave Wallet, not tested yet; MetaMask refuses on purpose). Its caveats only allow the ICN proxy, no ETH, until
  *   an end date, and per call one of: claim rewards; restake ICN Link rewards on a chosen node with
  *   the chosen lock; stake ICNT on a chosen node with the chosen lock.
  * - On schedule the helper sends one transaction to MetaMask's DelegationManager, which checks the
@@ -130,7 +130,7 @@ export async function readiness(client: IcnClient, wallet: Address, helper?: Add
 export function smartAccountProblem(code: Readiness["code"]): string | undefined {
   if (code === "metamask") return undefined;
   if (code === "none") {
-    return "this wallet isn't a MetaMask smart account. In MetaMask, open the account menu, choose \"Switch to smart account\" (on Base), then try again";
+    return "this wallet isn't a MetaMask smart account. In MetaMask, open the account selector, click the three dots next to the account, choose \"Account details\" > \"Smart account\" and turn it on for Base, then try again";
   }
   return "this wallet now uses smart-account code from another wallet app, not MetaMask's, so the permission no longer works. " +
     "Switch it back to a MetaMask smart account in MetaMask, then set up Auto mode again";

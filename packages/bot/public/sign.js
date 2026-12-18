@@ -253,4 +253,4 @@ async function report(hashes) {
 
 $("switch").addEventListener("click", switchWallet);
 $("approve").addEventListener("click", approve);
-load().catch(() => setStatus("Couldn't reach the toolkit. Is the bot running?", "bad"));
+load().catch(() => setStatus("Couldn't reach the bot. Is it running?", "bad"));

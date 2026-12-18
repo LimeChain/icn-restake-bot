@@ -1,15 +1,16 @@
-# Safety model and Auto-mode feasibility
+# Safety model
 
-Task 3 of the build brief. Written 10 Dec 2026. Every check below was read-only. Nothing was signed
-or sent.
+How the bot keeps your wallet safe, and why Auto mode is built the way it is. The research and
+checks below were done on 10 Dec 2026 and were read-only: nothing was signed or sent. Auto mode was
+then verified live on Base mainnet on 15-16 Dec 2026 (see the end).
 
 ## The rule that cannot bend
 
-The toolkit never holds the user's main wallet key. Approve mode only prepares transactions, and the
-user signs each one. Auto mode uses a **helper key** that can call only a short list of ICN functions
+The bot never holds the user's main wallet key. Manual and scheduled restakes only prepare
+transactions, and the user signs each one. Auto mode uses a **helper key** that can call only a short list of ICN functions
 and nothing else.
 
-## Answer: Auto mode is possible, but not through a separate smart wallet
+## Why Auto mode works on your own address, not a separate smart wallet
 
 **1. ICN's contracts accept calls from smart wallets.** No staking, reward or token contract checks
 whether the caller is a plain wallet: none uses `tx.origin`, checks code length or requires a
@@ -53,8 +54,8 @@ narrow, revocable permissions.
 | Who audits it | MetaMask, widely deployed | Gnosis Guild, used by large DAO treasuries | **Us**: new code that guards money. Reject. |
 | Main risk | 7702 gives the attached code full control of the account, so we depend on MetaMask's audited DeleGator. Some hardware wallets can't sign 7702 authorizations yet. The main key keeps full power. | Roles **2.1.0 had an authorization bypass** and is deprecated. Only the current release may be used. Two steps to set up (Safe, then module). | Audit burden |
 
-**Recommendation: option A for Auto mode, and Approve mode for everyone who doesn't opt in.** Keep
-option B as a later choice for users who stake fresh funds from a Safe.
+**Chosen: option A for Auto mode, and one-tap restakes for everyone who doesn't opt in.** Option B
+could later serve users who stake fresh funds from a Safe.
 
 ## Contracts the design relies on (all checked on Base, 10 Dec 2026)
 
@@ -123,11 +124,13 @@ on Base with one transaction (`disableDelegation`).
   key lives in its own file (`data/helper.key` by default, created readable only by its owner).
   `.gitignore` excludes `.env`, `data/` and logs.
 - Every write is simulated first and sent only if the simulation passes.
-- Telegram `/pause` stops all automatic actions. The on-chain revoke is the hard stop.
+- Telegram `/pause` stops alerts, scheduled restakes and new Auto mode runs. An Auto mode
+  transaction already signed and sent can still confirm, and the bot keeps re-sending it if the
+  network dropped it. The on-chain revoke is the hard stop.
 - The helper key holds only a little ETH for Base gas.
 - Run `npm run verify-addresses` before any write feature runs. It catches ICN module upgrades.
 
-## Checks before Auto mode is built
+## Checks before Auto mode was built
 
 - [x] **Fork test of the whole option A flow** (`npm run simulate-auto-mode`, 10 Dec 2026). On live
       Base state, with throwaway keys and nothing sent: a wallet with EIP7702StatelessDeleGator code
@@ -156,57 +159,54 @@ on Base with one transaction (`disableDelegation`).
       deployment list is unchanged.
 - [ ] The test simulates the 7702 code with a state override. It does not send a real type-4
       authorization; MetaMask does that when a user switches to a smart account.
-- [ ] A local Anvil fork wasn't used. Foundry isn't installed here, and a long-running fork needs an archive
-      RPC. eth_simulateV1 runs the same contract code on the same state. Anvil can be added once
-      there is an RPC key.
+- [ ] No local Anvil fork was used. `eth_simulateV1` runs the same contract code on the same
+      state.
 
-## Decision
+## How the design changed
 
-**10 Dec 2026: option A chosen.** Auto mode will use EIP-7702 on the staker's existing
-wallet, with a helper key limited by the MetaMask Delegation Framework, as specified above. Approve
-mode stays available to everyone. The fork test of the full option A flow (see "Not verified yet")
-is the first step of building Auto mode, before any Auto-mode transaction code ships.
+**10 Dec 2026: option A chosen.** Auto mode uses EIP-7702 on the staker's existing wallet, with a
+helper key limited by the MetaMask Delegation Framework, as specified above. One-tap restakes stay
+available to everyone. The fork test of the full option A flow (see "Checks before Auto mode was
+built") came first, before any Auto mode transaction code.
 
-**Update, 10 Dec 2026: MetaMask can't sign the delegation.** While building the setup page we
-found that the MetaMask extension refuses delegation signatures (EIP-712 primary type
-`Delegation`) that a site requests for MetaMask's own accounts. This is a deliberate safety rule:
-a careless site could ask for unlimited control. MetaMask's ERC-7715 "Advanced Permissions" only
-offer token spending limits, which can't stake on the user's behalf. So option A can't be set up
-from MetaMask today.
+**MetaMask can't sign the permission.** While building the setup page we found that the MetaMask
+extension refuses delegation signatures (EIP-712 primary type `Delegation`) that a site requests
+for MetaMask's own accounts. This is a deliberate safety rule: a careless site could ask for
+unlimited control. MetaMask's ERC-7715 "Advanced Permissions" only offer token spending limits,
+which can't stake on the user's behalf. So option A can't be set up from MetaMask.
 
-What was built instead:
+So scheduled restakes came first: the bot prepares and simulates the restake on a schedule and sends
+a Review and sign link, and the user confirms in their wallet with one tap. No helper key, no
+permission, no change to the wallet's approval.
 
-1. **Scheduled restakes (now).** The bot prepares and simulates the restake on a schedule and sends
-   a Review and sign link; the user confirms in MetaMask with one tap. No helper key, no
-   permission, no change to the wallet's approval. See the README.
-2. **Fully automatic for other wallets (next).** The delegation code stays and is tested:
-   `buildHelperGrant` in packages/core/src/delegation.ts makes ONE delegation for up to 5 nodes.
-   Its caveats are: target is the ICN proxy, 0 ETH, an end date, and a LogicalOrWrapperEnforcer
-   with one complete group per action ("claim", and per node "restake Link rewards" and "stake
-   ICNT", each with node and lock pinned). The helper picks a group per call, so every group is
-   safe on its own. LogicalOrWrapperEnforcer `0xE130…eB46c` isn't Sourcify-verified on Base, but
-   its code on Base is byte-for-byte the same as the exact-match verified copies on Base Sepolia,
-   Optimism, Arbitrum, Polygon and Linea. `npm run simulate-auto-mode` passes all 30 steps.
+The delegation code stayed and is tested: `buildHelperGrant` in packages/core/src/delegation.ts
+makes ONE delegation for up to 5 nodes. Its caveats are: target is the ICN proxy, 0 ETH, an end
+date, and a LogicalOrWrapperEnforcer with one complete group per action ("claim", and per node
+"restake Link rewards" and "stake ICNT", each with node and lock pinned). The helper picks a group
+per call, so every group is safe on its own. LogicalOrWrapperEnforcer `0xE130…eB46c` isn't
+Sourcify-verified on Base, but its code on Base is byte-for-byte the same as the exact-match
+verified copies on Base Sepolia, Optimism, Arbitrum, Polygon and Linea. `npm run simulate-auto-mode`
+passes every step.
 
-**Update, 10 Dec 2026: Auto mode in the Telegram bot, for wallets that allow it.** Wallet research
-(source code of each wallet, 10 Dec 2026) found that the permission can be signed outside MetaMask
-on the same address:
+**Auto mode for wallets that can sign it.** Reading each wallet's source code (10 Dec 2026) showed
+that the permission can be signed outside MetaMask, on the same address:
 
 - **Rabby** (extension and mobile) and **Brave Wallet** sign `eth_signTypedData_v4` with primary
-  type `Delegation` with no special rule, and never write 7702 code of their own (Rabby refuses
-  any site-requested 7702 transaction). So the address keeps MetaMask's DeleGator code, set by
-  MetaMask's "switch to smart account", and the signature is a plain ECDSA signature by the
-  address, which is all `EIP7702StatelessDeleGator.isValidSignature` checks.
+  type `Delegation` with no special rule, and don't write 7702 code of their own (Rabby refuses
+  site-requested 7702 transactions). So the address keeps MetaMask's DeleGator code, set when the
+  user switches to a MetaMask smart account, and the signature is a plain ECDSA signature by the
+  address, which is all `EIP7702StatelessDeleGator.isValidSignature` checks. Rabby is verified
+  live; Brave Wallet is not tried yet.
 - MetaMask's block (`validateDelegation` in `@metamask/signature-controller`) applies to the
-  extension and mobile alike; its only exemption is MetaMask's own permissions Snap, for token
-  permissions. No on-chain transaction can replace the signature: the stateless DeleGator stores
-  no approvals.
+  extension and mobile alike. Its exemptions are MetaMask's own requests and ERC-7715 permission
+  requests, which cover token permissions only. No on-chain transaction can replace the signature:
+  the stateless DeleGator stores no approvals.
 - Not usable: Rainbow (its Smart Wallet can replace the 7702 code), wallet session keys (Ambire,
-  OKX, Coinbase, Trust, Bitget: not shipped or token-only), and Ledger/Trezor (both removed
-  MetaMask's delegate from their 7702 allow-lists, so a hardware key can't become a MetaMask smart
-  account).
+  OKX, Coinbase, Trust, Bitget: not shipped or token-only), and hardware wallets (Ledger, Trezor):
+  we found no supported way to make a hardware key a MetaMask smart account, so they stay on one-tap
+  restakes.
 
-The bot (packages/bot: full-auto.ts, auto-service.ts, public/auto.*) now does this:
+What the bot does (packages/bot: full-auto.ts, auto-service.ts, public/auto.*):
 
 - `/auto setup` checks the wallet has MetaMask's DeleGator code, creates the helper key
   (`HELPER_KEY_PATH`, mode 600, never overwritten), builds ONE grant with `buildHelperGrant` for
